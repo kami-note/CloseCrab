@@ -20,4 +20,6 @@ export interface QueryOptions {
   cwd?: string;
   model?: string;
   maxSessionTurns?: number;
+  /** Servidores MCP (ex.: inbox para a IA ler mensagens). O adaptador repassa ao SDK. */
+  mcpServers?: Record<string, unknown>;
 }

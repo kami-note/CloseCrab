@@ -4,15 +4,13 @@ import type { QueryResult, QueryResultChunk } from '../../domain/entities/QueryR
 
 type ContentBlock = { type: string; text?: string; thinking?: string; [key: string]: unknown };
 
+/** Converte conteúdo da IA em texto visível ao usuário. Ignora blocos "thinking" (raciocínio interno). */
 function contentToText(content: string | ContentBlock[] | undefined): string {
   if (content == null) return '';
   if (typeof content === 'string') return content;
   return content
-    .map((b) => {
-      if (b.type === 'text' && typeof b.text === 'string') return b.text;
-      if (b.type === 'thinking' && typeof b.thinking === 'string') return b.thinking;
-      return '';
-    })
+    .filter((b) => b.type === 'text' && typeof b.text === 'string')
+    .map((b) => (b as { text: string }).text)
     .join('');
 }
 
@@ -27,7 +25,7 @@ export class QwenAssistantAdapter implements IAssistantService {
     try {
       const result = query({
         prompt: 'ok',
-        options: { ...this.defaultOptions, maxSessionTurns: 1 },
+        options: { ...this.defaultOptions, maxSessionTurns: 1 } as Parameters<typeof query>[0]['options'],
       });
       for await (const _ of result) {
         break;
@@ -41,13 +39,16 @@ export class QwenAssistantAdapter implements IAssistantService {
   async query(prompt: string, options?: QueryOptions): Promise<QueryResult> {
     const merged = { ...this.defaultOptions, ...options };
 
+    const sdkOptions: Record<string, unknown> = {
+      cwd: merged.cwd ?? process.cwd(),
+      model: merged.model,
+      maxSessionTurns: merged.maxSessionTurns,
+    };
+    if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
+
     const stream = query({
       prompt,
-      options: {
-        cwd: merged.cwd ?? process.cwd(),
-        model: merged.model,
-        maxSessionTurns: merged.maxSessionTurns,
-      },
+      options: sdkOptions as Parameters<typeof query>[0]['options'],
     });
 
     const chunks: AsyncIterable<QueryResultChunk> = {

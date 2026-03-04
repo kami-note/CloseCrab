@@ -2,11 +2,18 @@
 
 Bot Telegram integrado ao **Qwen CLI** (SDK `@qwen-code/sdk`) usando **Clean Architecture** e TypeScript.
 
+## Fluxo
+
+1. Você manda mensagem no Telegram.
+2. A mensagem vai para o **inbox da IA**.
+3. A IA **lê o inbox via MCP** (ferramenta `read_inbox`) e responde.
+4. A resposta é enviada de volta no Telegram.
+
 ## Arquitetura
 
-- **Domain**: entidades (`Message`, `QueryResult`) e portas (`IAssistantService`, `IMessagingClient`).
-- **Application**: caso de uso `HandleUserMessage` (recebe mensagem → consulta Qwen → envia resposta).
-- **Infrastructure**: adaptadores concretos — `QwenAssistantAdapter` (Qwen SDK) e `TelegramClientAdapter` (Telegraf).
+- **Domain**: entidades (`Message`, `QueryResult`, `InboxMessage`), portas (`IAssistantService`, `IMessagingClient`, `IInboxRepository`).
+- **Application**: caso de uso `HandleUserMessage` (mensagem → inbox → query com MCP → resposta).
+- **Infrastructure**: `QwenAssistantAdapter`, `TelegramClientAdapter`, `InMemoryInboxRepository`, MCP server do inbox (`createInboxMcpServer`).
 - **Interfaces**: `TelegramBotController` liga mensagens do Telegram ao caso de uso.
 
 ## Pré-requisitos

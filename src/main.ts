@@ -2,11 +2,19 @@ import 'dotenv/config';
 import { Telegraf } from 'telegraf';
 import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from './infrastructure/telegram/TelegramClientAdapter.js';
+import { InMemoryInboxRepository } from './infrastructure/inbox/InMemoryInboxRepository.js';
+import { createInboxMcpServer } from './infrastructure/mcp/InboxMcpServer.js';
 import { HandleUserMessage } from './application/use-cases/HandleUserMessage.js';
 import { TelegramBotController } from './interfaces/telegram/TelegramBotController.js';
 
 const QWEN_CWD = process.env.QWEN_CWD ?? process.cwd();
 const QWEN_MODEL = process.env.QWEN_MODEL;
+
+/** Lista de chat IDs permitidos (vírgula). Se vazio, qualquer um pode usar. */
+const ALLOWED_CHAT_IDS =
+  process.env.TELEGRAM_ALLOWED_CHAT_IDS?.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean) ?? null;
 
 function getBotToken(): string {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -32,16 +40,39 @@ async function main(): Promise<void> {
     );
   }
 
+  const inbox = new InMemoryInboxRepository();
+
   const bot = new Telegraf(BOT_TOKEN);
   const messaging = new TelegramClientAdapter(bot);
 
-  const handleUserMessage = new HandleUserMessage(assistant, messaging);
+  // Nova instância do servidor MCP a cada query: o SDK só permite uma conexão por instância.
+  const getMcpServers = (chatId: string) => {
+    const sentViaMcpRef = { current: false };
+    return {
+      mcpServers: {
+        inbox: createInboxMcpServer({
+          inbox,
+          sendToChat: (text) => messaging.sendText(chatId, text),
+          sentViaMcpRef,
+        }),
+      },
+      sentViaMcpRef,
+    };
+  };
+
+  const handleUserMessage = new HandleUserMessage(
+    assistant,
+    messaging,
+    inbox,
+    getMcpServers,
+    ALLOWED_CHAT_IDS
+  );
   const controller = new TelegramBotController(handleUserMessage);
 
   messaging.onMessage((msg) => controller.handle(msg));
 
   await messaging.start();
-  console.log('Bot Telegram (CloseCrab) em execução. Conectado ao Qwen.');
+  console.log('Bot Telegram (CloseCrab) em execução. Mensagens vão para o inbox da IA; ela lê via MCP e responde.');
 }
 
 main().catch((err) => {
