@@ -1,0 +1,39 @@
+/**
+ * Porta para envio de mensagens ao usuário (ex.: Telegram).
+ * Desacopla a lógica de negócio do canal de comunicação.
+ */
+export interface IMessagingClient {
+  /**
+   * Envia uma mensagem de texto para um chat.
+   */
+  sendText(chatId: string, text: string): Promise<void>;
+
+  /**
+   * Envia uma mensagem indicando que o bot está digitando.
+   */
+  sendTyping(chatId: string): Promise<void>;
+
+  /**
+   * Inicia o cliente (ex.: polling ou webhook).
+   */
+  start(): Promise<void>;
+
+  /**
+   * Encerra o cliente.
+   */
+  stop(): Promise<void>;
+
+  /**
+   * Registra handler para mensagens recebidas.
+   */
+  onMessage(handler: MessageHandler): void;
+}
+
+export interface IncomingMessage {
+  chatId: string;
+  text: string;
+  userId?: string;
+  username?: string;
+}
+
+export type MessageHandler = (message: IncomingMessage) => Promise<void>;
