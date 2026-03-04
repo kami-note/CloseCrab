@@ -6,7 +6,8 @@ import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 
 const INBOX_PROMPT = (chatId: string) =>
-  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens. Chat ID desta conversa: ${chatId}.`;
+  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens.
+Você também tem o MCP cronjob: pode agendar lembretes com schedule_cron (expressão cron, ex. "0 9 * * *" para todo dia às 9h) ou schedule_at (uma vez em data/hora ou em X minutos); use list_scheduled e list_running para ver o que está agendado ou rodando; cancel_task para cancelar; register_subagent para indexar um subagente rodando em paralelo e mark_subagent_completed quando terminar. Chat ID desta conversa: ${chatId}.`;
 
 function formatMeta(t: ConversationTurn): string {
   const parts: string[] = [];

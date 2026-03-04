@@ -5,6 +5,8 @@ import { TelegramClientAdapter } from './infrastructure/telegram/TelegramClientA
 import { InMemoryInboxRepository } from './infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from './infrastructure/session/FileConversationSessionRepository.js';
 import { StickerService } from './infrastructure/stickers/StickerService.js';
+import { InMemoryTaskIndexRepository } from './infrastructure/tasks/InMemoryTaskIndexRepository.js';
+import { CronRunnerService } from './infrastructure/tasks/CronRunnerService.js';
 import { createMcpServersFactory } from './app/createMcpServersForChat.js';
 import { HandleUserMessage } from './application/use-cases/HandleUserMessage.js';
 import { TelegramBotController } from './interfaces/telegram/TelegramBotController.js';
@@ -26,11 +28,24 @@ async function main(): Promise<void> {
   const inbox = new InMemoryInboxRepository();
   const session = new FileConversationSessionRepository(conversation.sessionsDir);
   const stickerService = new StickerService(stickers.dir, stickers.usagePath);
+  const taskIndex = new InMemoryTaskIndexRepository();
 
   const bot = new Telegraf(telegram.getBotToken());
   const messaging = new TelegramClientAdapter(bot);
 
-  const getMcpServers = createMcpServersFactory({ inbox, messaging, stickerService });
+  const cronRunner = new CronRunnerService(taskIndex, async (task, payload) => {
+    const chatId = payload?.chatId as string | undefined;
+    const text = (payload?.text as string) ?? task.description;
+    if (chatId && text) await messaging.sendText(chatId, text);
+  });
+
+  const getMcpServers = createMcpServersFactory({
+    inbox,
+    messaging,
+    stickerService,
+    taskIndex,
+    cronRunner,
+  });
 
   const handleUserMessage = new HandleUserMessage(
     assistant,

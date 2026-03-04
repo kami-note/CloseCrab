@@ -1,14 +1,19 @@
 import type { StickerEntry } from '../domain/entities/StickerEntry.js';
 import type { IInboxRepository } from '../domain/ports/IInboxRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
+import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
 import type { McpServersResult } from '../application/use-cases/HandleUserMessage.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
+import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
+import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
 import type { StickerService } from '../infrastructure/stickers/StickerService.js';
 
 export interface McpServersFactoryDeps {
   inbox: IInboxRepository;
   messaging: IMessagingClient;
   stickerService: StickerService;
+  taskIndex: ITaskIndexRepository;
+  cronRunner: CronRunnerService;
 }
 
 /**
@@ -17,7 +22,7 @@ export interface McpServersFactoryDeps {
  * Reutilizável para testes ou outros pontos de entrada.
  */
 export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: string) => McpServersResult {
-  const { inbox, messaging, stickerService } = deps;
+  const { inbox, messaging, stickerService, taskIndex, cronRunner } = deps;
 
   return (chatId: string) => {
     const sentViaMcpRef = { current: false };
@@ -40,6 +45,11 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: s
           sentStickerRef,
           stickerService,
           sendStickerToChat,
+        }),
+        cronjob: createCronjobMcpServer({
+          taskIndex,
+          cronRunner,
+          chatId,
         }),
       },
       sentViaMcpRef,
