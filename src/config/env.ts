@@ -23,7 +23,8 @@ const envSchema = z
     const allowedChatIds = raw.TELEGRAM_ALLOWED_CHAT_IDS?.trim()
       ? raw.TELEGRAM_ALLOWED_CHAT_IDS.split(',').map((s) => s.trim()).filter(Boolean)
       : null;
-    const windowSize = Math.max(1, parseInt(raw.CONVERSATION_WINDOW_SIZE, 10) || 10);
+    const parsed = parseInt(raw.CONVERSATION_WINDOW_SIZE, 10);
+    const windowSize = Number.isNaN(parsed) || parsed < 1 ? 10 : Math.min(parsed, 500);
     const queryTimeoutMs = Math.max(
       0,
       parseInt(raw.QWEN_QUERY_TIMEOUT_MS ?? '300000', 10) || 0

@@ -21,6 +21,8 @@ const MANIFEST_FILE = 'manifest.json';
  * listagem paginada (mais usadas primeiro) e resolução de id para path do .webp.
  */
 export class StickerService {
+  private lastSavePromise: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly stickersDir: string,
     private readonly usagePath: string
@@ -120,8 +122,11 @@ export class StickerService {
 
   /** Registra um uso da figurinha (incrementa contador e persiste). */
   async recordUsage(stickerId: string): Promise<void> {
-    const usage = await this.loadUsage();
-    usage[stickerId] = (usage[stickerId] ?? 0) + 1;
-    await this.saveUsage(usage);
+    this.lastSavePromise = this.lastSavePromise.then(async () => {
+      const usage = await this.loadUsage();
+      usage[stickerId] = (usage[stickerId] ?? 0) + 1;
+      await this.saveUsage(usage);
+    });
+    return this.lastSavePromise;
   }
 }

@@ -14,6 +14,7 @@ function safeFilename(chatId: string): string {
  */
 export class FileConversationSessionRepository implements IConversationSessionRepository {
   private readonly dir: string;
+  private readonly pendingByChat = new Map<string, Promise<void>>();
   private initialized = false;
 
   constructor(dir: string = './data/sessions') {
@@ -54,19 +55,41 @@ export class FileConversationSessionRepository implements IConversationSessionRe
   }
 
   async append(chatId: string, turn: ConversationTurn): Promise<void> {
-    const list = await this.readTurns(chatId);
-    list.push(turn);
-    await this.writeTurns(chatId, list);
+    const previous = this.pendingByChat.get(chatId);
+    const promise = (previous ?? Promise.resolve())
+      .then(async () => {
+        const list = await this.readTurns(chatId);
+        list.push(turn);
+        await this.writeTurns(chatId, list);
+      })
+      .finally(() => {
+        if (this.pendingByChat.get(chatId) === promise) {
+          this.pendingByChat.delete(chatId);
+        }
+      });
+    this.pendingByChat.set(chatId, promise);
+    await promise;
   }
 
   async markLastAssistantReadAt(chatId: string, readAt: number): Promise<void> {
-    const list = await this.readTurns(chatId);
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i].role === 'assistant') {
-        list[i] = { ...list[i], readAt };
-        await this.writeTurns(chatId, list);
-        return;
-      }
-    }
+    const previous = this.pendingByChat.get(chatId);
+    const promise = (previous ?? Promise.resolve())
+      .then(async () => {
+        const list = await this.readTurns(chatId);
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].role === 'assistant') {
+            list[i] = { ...list[i], readAt };
+            await this.writeTurns(chatId, list);
+            return;
+          }
+        }
+      })
+      .finally(() => {
+        if (this.pendingByChat.get(chatId) === promise) {
+          this.pendingByChat.delete(chatId);
+        }
+      });
+    this.pendingByChat.set(chatId, promise);
+    await promise;
   }
 }

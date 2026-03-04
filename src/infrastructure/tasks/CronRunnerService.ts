@@ -83,15 +83,22 @@ export class CronRunnerService {
     if (!current || current.status !== 'scheduled') return;
     this.taskIndex.updateStatus(task.id, 'running', { startedAt: Date.now() });
     if (task.kind === 'at') this.timeouts.delete(task.id);
+    let success = false;
     try {
       await this.executor(task, task.payload ?? {});
+      success = true;
+    } catch (e) {
+      console.error('CronRunnerService executor failed:', task.id, e);
+      throw e;
     } finally {
       const after = this.taskIndex.get(task.id);
       if (!after || after.status === 'cancelled') return;
-      if (task.kind === 'cron') {
-        this.taskIndex.updateStatus(task.id, 'scheduled');
-      } else {
-        this.taskIndex.updateStatus(task.id, 'completed', { completedAt: Date.now() });
+      if (success) {
+        if (task.kind === 'cron') {
+          this.taskIndex.updateStatus(task.id, 'scheduled');
+        } else {
+          this.taskIndex.updateStatus(task.id, 'completed', { completedAt: Date.now() });
+        }
       }
     }
   }

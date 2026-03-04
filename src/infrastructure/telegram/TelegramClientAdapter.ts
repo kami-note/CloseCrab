@@ -1,6 +1,14 @@
 import { Telegraf, Input } from 'telegraf';
 import type { IMessagingClient, IncomingMessage, MessageHandler } from '../../domain/ports/IMessagingClient.js';
 
+/** Escapa caracteres especiais para uso seguro em HTML (parse_mode: 'HTML' do Telegram). */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
  * Adaptador do Telegraf para a porta IMessagingClient.
  */
@@ -14,7 +22,8 @@ export class TelegramClientAdapter implements IMessagingClient {
   }
 
   async sendText(chatId: string, text: string): Promise<void> {
-    await this.bot.telegram.sendMessage(chatId, text, { parse_mode: 'HTML' });
+    const safeText = escapeHtml(text);
+    await this.bot.telegram.sendMessage(chatId, safeText, { parse_mode: 'HTML' });
   }
 
   async sendTyping(chatId: string): Promise<void> {

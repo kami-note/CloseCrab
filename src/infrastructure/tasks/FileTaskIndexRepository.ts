@@ -24,7 +24,11 @@ export class FileTaskIndexRepository implements ITaskIndexRepository {
       if (!Array.isArray(parsed)) return;
       for (const t of parsed) {
         if (t?.id && t?.kind && t?.status) {
-          this.tasks.set(t.id, t);
+          if (this.tasks.has(t.id)) {
+            console.warn('FileTaskIndexRepository: id duplicado ignorado:', t.id);
+          } else {
+            this.tasks.set(t.id, t);
+          }
         }
       }
     } catch (err) {
@@ -40,6 +44,7 @@ export class FileTaskIndexRepository implements ITaskIndexRepository {
       writeFileSync(this.filePath, JSON.stringify(list, null, 0), 'utf-8');
     } catch (err) {
       console.error('FileTaskIndexRepository: falha ao persistir tarefas:', err);
+      throw err;
     }
   }
 

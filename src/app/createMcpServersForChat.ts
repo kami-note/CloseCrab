@@ -1,8 +1,8 @@
 import type { StickerEntry } from '../domain/entities/StickerEntry.js';
 import type { IInboxRepository } from '../domain/ports/IInboxRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
+import type { IMcpServersFactory, McpServersResult } from '../domain/ports/IMcpServersFactory.js';
 import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
-import type { McpServersResult } from '../application/use-cases/HandleUserMessage.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -17,14 +17,14 @@ export interface McpServersFactoryDeps {
 }
 
 /**
- * Cria a função que, para cada chatId, retorna os servidores MCP do inbox
- * (read_inbox, send_message, list_stickers, send_sticker).
+ * Cria a implementação da porta IMcpServersFactory para cada chatId
+ * (read_inbox, send_message, list_stickers, send_sticker, cronjob).
  * Reutilizável para testes ou outros pontos de entrada.
  */
-export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: string) => McpServersResult {
+export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
   const { inbox, messaging, stickerService, taskIndex, cronRunner } = deps;
 
-  return (chatId: string) => {
+  const getForChat = (chatId: string): McpServersResult => {
     const sentViaMcpRef = { current: false };
     const sentStickerRef: { current: StickerEntry | null } = { current: null };
     const sendToChat = (text: string) => messaging.sendText(chatId, text);
@@ -32,7 +32,8 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: s
       typeof messaging.sendSticker === 'function'
         ? async (stickerId: string) => {
             const path = await stickerService.getStickerPath(stickerId);
-            if (path) await messaging.sendSticker!(chatId, path);
+            if (!path) throw new Error('Figurinha não encontrada.');
+            await messaging.sendSticker!(chatId, path);
           }
         : undefined;
 
@@ -56,4 +57,6 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: s
       sentStickerRef,
     };
   };
+
+  return { getForChat };
 }
