@@ -5,7 +5,7 @@ import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 
 const INBOX_PROMPT = (chatId: string) =>
-  `Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Chat ID desta conversa: ${chatId}.`;
+  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Chat ID desta conversa: ${chatId}.`;
 
 function formatMeta(t: ConversationTurn): string {
   const parts: string[] = [];
