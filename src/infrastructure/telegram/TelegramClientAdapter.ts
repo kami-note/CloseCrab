@@ -29,6 +29,13 @@ export class TelegramClientAdapter implements IMessagingClient {
   }
 
   async start(): Promise<void> {
+    this.bot.command('meuid', (ctx) =>
+      ctx.reply(
+        `Seu Chat ID: <code>${ctx.chat.id}</code>\n\nAdicione este valor em TELEGRAM_ALLOWED_CHAT_IDS no .env para restringir o bot só a você.`,
+        { parse_mode: 'HTML' }
+      )
+    );
+
     this.bot.on('text', async (ctx) => {
       const msg: IncomingMessage = {
         chatId: String(ctx.chat.id),
@@ -43,7 +50,7 @@ export class TelegramClientAdapter implements IMessagingClient {
 
     this.bot.start((ctx) =>
       ctx.reply(
-        'Olá! Sou um bot conectado ao Qwen. Envie qualquer pergunta ou tarefa em texto que eu processarei com o assistente.'
+        'Olá! Sou um bot conectado ao Qwen. Envie qualquer pergunta ou tarefa em texto que eu processarei com o assistente. Use /meuid para ver seu Chat ID.'
       )
     );
 

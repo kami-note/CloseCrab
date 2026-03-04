@@ -1,12 +1,8 @@
 import { readdir, readFile, writeFile, access, mkdir } from 'fs/promises';
-import { join, resolve, dirname } from 'path';
+import { join, resolve, dirname, relative } from 'path';
+import type { StickerEntry } from '../../domain/entities/StickerEntry.js';
 
-export interface StickerEntry {
-  id: string;
-  name: string;
-  sentiment: string;
-}
-
+/** Figurinha com contagem de uso (para listagem paginada). */
 export interface StickerListItem extends StickerEntry {
   use_count: number;
 }
@@ -97,16 +93,26 @@ export class StickerService {
     return all.find((e) => e.id === stickerId) ?? null;
   }
 
+  /** Caracteres permitidos em pack/num (evita path traversal). */
+  private static readonly SAFE_PACK_NUM = /^[a-zA-Z0-9_-]+$/;
+
   /** Retorna o path absoluto do arquivo .webp para o id (ex: "1-5" -> .../1/5.webp). */
   async getStickerPath(stickerId: string): Promise<string | null> {
     const parts = stickerId.split('-');
     if (parts.length !== 2) return null;
     const [pack, num] = parts;
     if (!pack || !num) return null;
-    const path = resolve(this.stickersDir, pack, `${num}.webp`);
+    if (!StickerService.SAFE_PACK_NUM.test(pack) || !StickerService.SAFE_PACK_NUM.test(num)) {
+      return null;
+    }
+    const base = resolve(this.stickersDir);
+    const filePath = resolve(base, pack, `${num}.webp`);
+    if (relative(base, filePath).startsWith('..')) {
+      return null;
+    }
     try {
-      await access(path);
-      return path;
+      await access(filePath);
+      return filePath;
     } catch {
       return null;
     }

@@ -1,56 +1,76 @@
 import 'dotenv/config';
+import { z } from 'zod';
 
-/** Configuração da aplicação a partir de variáveis de ambiente. */
+/**
+ * Única entrada para variáveis de ambiente: schema Zod valida e transforma
+ * process.env em um objeto de configuração tipado. Nada mais no app deve ler
+ * process.env diretamente.
+ */
+const envSchema = z
+  .object({
+    TELEGRAM_BOT_TOKEN: z.string().min(1, 'Defina TELEGRAM_BOT_TOKEN no ambiente ou em .env'),
+    TELEGRAM_ALLOWED_CHAT_IDS: z.string().optional(),
+    CONVERSATION_SESSIONS_DIR: z.string().default('./data/sessoes'),
+    CONVERSATION_WINDOW_SIZE: z.string().default('10'),
+    STICKERS_DIR: z.string().default('./data/stickers/anime-pack'),
+    STICKERS_USAGE_PATH: z.string().default('./data/stickers/usage.json'),
+    QWEN_CWD: z.string().optional(),
+    QWEN_MODEL: z.string().optional(),
+    QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
+    TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
+  })
+  .transform((raw) => {
+    const allowedChatIds = raw.TELEGRAM_ALLOWED_CHAT_IDS?.trim()
+      ? raw.TELEGRAM_ALLOWED_CHAT_IDS.split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+    const windowSize = Math.max(1, parseInt(raw.CONVERSATION_WINDOW_SIZE, 10) || 10);
+    const queryTimeoutMs = Math.max(
+      0,
+      parseInt(raw.QWEN_QUERY_TIMEOUT_MS ?? '300000', 10) || 0
+    );
+    return {
+      telegram: {
+        getBotToken: () => raw.TELEGRAM_BOT_TOKEN,
+        allowedChatIds,
+      },
+      conversation: {
+        sessionsDir: raw.CONVERSATION_SESSIONS_DIR,
+        windowSize,
+      },
+      stickers: {
+        dir: raw.STICKERS_DIR,
+        usagePath: raw.STICKERS_USAGE_PATH,
+      },
+      qwen: {
+        cwd: raw.QWEN_CWD ?? process.cwd(),
+        model: raw.QWEN_MODEL ?? undefined,
+        maxSessionTurns: 20,
+        queryTimeoutMs,
+      },
+      tasks: {
+        filePath: raw.TASKS_FILE_PATH,
+      },
+    };
+  });
 
-function env(key: string, defaultValue?: string): string | undefined {
-  return process.env[key] ?? defaultValue;
+type Config = z.infer<typeof envSchema>;
+
+let cached: Config | null = null;
+
+function loadConfig(): Config {
+  if (cached) return cached;
+  const result = envSchema.safeParse(process.env);
+  if (!result.success) {
+    const msg = result.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
+    throw new Error(`Configuração inválida: ${msg}`);
+  }
+  cached = result.data;
+  return cached;
 }
 
-function envList(key: string, separator = ','): string[] | null {
-  const raw = process.env[key];
-  if (!raw?.trim()) return null;
-  return raw
-    .split(separator)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-/** Telegram */
-export const telegram = {
-  /** Token do bot (obrigatório). Obter com @BotFather. */
-  getBotToken(): string {
-    const token = process.env.TELEGRAM_BOT_TOKEN;
-    if (!token) {
-      throw new Error('Defina TELEGRAM_BOT_TOKEN no ambiente ou em .env');
-    }
-    return token;
-  },
-  /** Chat IDs permitidos (vírgula). null = qualquer um pode usar. */
-  allowedChatIds: envList('TELEGRAM_ALLOWED_CHAT_IDS'),
-} as const;
-
-/** Histórico de conversa por chat */
-export const conversation = {
-  /** Diretório onde as sessões são salvas (uma pasta por chat). */
-  sessionsDir: env('CONVERSATION_SESSIONS_DIR', './data/sessoes')!,
-  /** Número de trocas (user + assistant) no contexto. */
-  windowSize: 10,
-} as const;
-
-/** Figurinhas (pacotes com manifest.json + .webp) */
-export const stickers = {
-  /** Pasta com subpastas por pacote (cada uma com manifest.json e .webp). */
-  dir: env('STICKERS_DIR', './data/stickers/anime-pack')!,
-  /** Caminho do JSON que persiste contagem de uso (mais usadas primeiro). */
-  usagePath: env('STICKERS_USAGE_PATH', './data/stickers/usage.json')!,
-} as const;
-
-/** Qwen / assistente */
-export const qwen = {
-  /** Diretório de trabalho do Qwen. */
-  cwd: env('QWEN_CWD', process.cwd())!,
-  /** Nome do modelo. */
-  model: process.env.QWEN_MODEL,
-  /** Máximo de trocas por sessão no SDK. */
-  maxSessionTurns: 20,
-} as const;
+/**
+ * Única entrada de configuração da aplicação.
+ * Todas as variáveis de ambiente são lidas e validadas aqui (via Zod).
+ * O resto do app deve importar apenas `config` deste módulo.
+ */
+export const config = loadConfig();

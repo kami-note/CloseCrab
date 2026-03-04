@@ -39,15 +39,27 @@ npm run dev
 # Produção
 npm run build
 npm start
+
+# Com reinício automático (PM2)
+npm run build && pm2 start ecosystem.config.cjs
 ```
 
 ## Variáveis de ambiente
 
-| Variável             | Obrigatória | Descrição                          |
-|----------------------|-------------|------------------------------------|
-| `TELEGRAM_BOT_TOKEN` | Sim         | Token do bot Telegram              |
-| `QWEN_CWD`           | Não         | Diretório de trabalho do Qwen      |
-| `QWEN_MODEL`         | Não         | Modelo Qwen (ex.: `qwen-max`)      |
+| Variável                     | Obrigatória | Descrição                                              |
+|-----------------------------|-------------|--------------------------------------------------------|
+| `TELEGRAM_BOT_TOKEN`        | Sim         | Token do bot Telegram                                  |
+| `TELEGRAM_ALLOWED_CHAT_IDS`  | Não         | Chat IDs permitidos (vírgula). **Recomendado em escritório.** |
+| `CONVERSATION_SESSIONS_DIR` | Não         | Diretório das sessões (padrão: `./data/sessoes`)       |
+| `CONVERSATION_WINDOW_SIZE`   | Não         | Trocas no contexto (padrão: 10)                        |
+| `STICKERS_DIR`              | Não         | Pasta com pacotes de figurinhas (padrão: `./data/stickers/anime-pack`) |
+| `STICKERS_USAGE_PATH`       | Não         | JSON de contagem de uso das figurinhas (padrão: `./data/stickers/usage.json`) |
+| `QWEN_CWD`                  | Não         | Diretório de trabalho do Qwen                          |
+| `QWEN_MODEL`                | Não         | Modelo Qwen (ex.: `qwen-max`)                          |
+| `QWEN_QUERY_TIMEOUT_MS`     | Não         | Timeout da consulta em ms (padrão: 300000). 0 = sem timeout |
+| `TASKS_FILE_PATH`           | Não         | Arquivo JSON das tarefas agendadas (padrão: `./data/tasks.json`) |
+
+Para **uso por uma pessoa** (acesso restrito, persistência de lembretes, etc.), veja [docs/USO-ESCRITORIO.md](docs/USO-ESCRITORIO.md).
 
 ## Licença
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { StickerService } from '../stickers/StickerService.js';
-import type { StickerEntry } from '../stickers/StickerService.js';
+import type { StickerEntry } from '../../domain/entities/StickerEntry.js';
 
 export interface InboxMcpServerOptions {
   inbox: IInboxRepository;

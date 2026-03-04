@@ -1,11 +1,11 @@
 import { Telegraf } from 'telegraf';
-import { telegram, conversation, stickers, qwen } from './config/env.js';
+import { config } from './config/env.js';
 import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from './infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from './infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from './infrastructure/session/FileConversationSessionRepository.js';
 import { StickerService } from './infrastructure/stickers/StickerService.js';
-import { InMemoryTaskIndexRepository } from './infrastructure/tasks/InMemoryTaskIndexRepository.js';
+import { FileTaskIndexRepository } from './infrastructure/tasks/FileTaskIndexRepository.js';
 import { CronRunnerService } from './infrastructure/tasks/CronRunnerService.js';
 import { createMcpServersFactory } from './app/createMcpServersForChat.js';
 import { HandleUserMessage } from './application/use-cases/HandleUserMessage.js';
@@ -13,9 +13,9 @@ import { TelegramBotController } from './interfaces/telegram/TelegramBotControll
 
 async function main(): Promise<void> {
   const assistant = new QwenAssistantAdapter({
-    cwd: qwen.cwd,
-    model: qwen.model,
-    maxSessionTurns: qwen.maxSessionTurns,
+    cwd: config.qwen.cwd,
+    model: config.qwen.model,
+    maxSessionTurns: config.qwen.maxSessionTurns,
   });
 
   const available = await assistant.isAvailable();
@@ -26,11 +26,11 @@ async function main(): Promise<void> {
   }
 
   const inbox = new InMemoryInboxRepository();
-  const session = new FileConversationSessionRepository(conversation.sessionsDir);
-  const stickerService = new StickerService(stickers.dir, stickers.usagePath);
-  const taskIndex = new InMemoryTaskIndexRepository();
+  const session = new FileConversationSessionRepository(config.conversation.sessionsDir);
+  const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
+  const taskIndex = new FileTaskIndexRepository(config.tasks.filePath);
 
-  const bot = new Telegraf(telegram.getBotToken());
+  const bot = new Telegraf(config.telegram.getBotToken());
   const messaging = new TelegramClientAdapter(bot);
 
   const cronRunner = new CronRunnerService(taskIndex, async (task, payload) => {
@@ -38,6 +38,7 @@ async function main(): Promise<void> {
     const text = (payload?.text as string) ?? task.description;
     if (chatId && text) await messaging.sendText(chatId, text);
   });
+  cronRunner.reloadFromIndex();
 
   const getMcpServers = createMcpServersFactory({
     inbox,
@@ -53,8 +54,9 @@ async function main(): Promise<void> {
     inbox,
     session,
     getMcpServers,
-    telegram.allowedChatIds,
-    conversation.windowSize
+    config.telegram.allowedChatIds,
+    config.conversation.windowSize,
+    config.qwen.queryTimeoutMs
   );
 
   const controller = new TelegramBotController(handleUserMessage);

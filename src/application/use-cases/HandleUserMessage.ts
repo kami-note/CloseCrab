@@ -49,7 +49,9 @@ export class HandleUserMessage {
     private readonly getMcpServers: (chatId: string) => McpServersResult,
     private readonly allowedChatIds: string[] | null = null,
     /** Número de trocas (user+assistant) a incluir no contexto. Default 10. */
-    private readonly conversationWindowSize: number = 10
+    private readonly conversationWindowSize: number = 10,
+    /** Timeout da consulta em ms. 0 = sem timeout. */
+    private readonly queryTimeoutMs: number = 0
   ) {}
 
   async execute(message: IncomingMessage): Promise<void> {
@@ -81,25 +83,34 @@ export class HandleUserMessage {
         : INBOX_PROMPT(chatId);
 
       const { mcpServers, sentViaMcpRef, sentStickerRef } = this.getMcpServers(chatId);
-      const result = await this.assistant.query(prompt, {
-        mcpServers,
-      });
 
       let fullReply = '';
-      for await (const chunk of result.chunks) {
-        if (chunk.type === 'assistant') {
-          fullReply += chunk.content;
-          if (fullReply.length >= 3500 && !sentViaMcpRef.current) {
-            await this.messaging.sendText(chatId, fullReply);
-            fullReply = '';
+      const runQuery = async () => {
+        const result = await this.assistant.query(prompt, { mcpServers });
+        for await (const chunk of result.chunks) {
+          if (chunk.type === 'assistant') {
+            fullReply += chunk.content;
+            if (fullReply.length >= 3500 && !sentViaMcpRef.current) {
+              await this.messaging.sendText(chatId, fullReply);
+              fullReply = '';
+            }
+          } else if (chunk.type === 'error') {
+            await this.messaging.sendText(chatId, `Erro: ${chunk.error}`);
+            return;
           }
-        } else if (chunk.type === 'error') {
-          await this.messaging.sendText(chatId, `Erro: ${chunk.error}`);
-          return;
         }
-      }
-      if (fullReply && !sentViaMcpRef.current) {
-        await this.messaging.sendText(chatId, fullReply);
+        if (fullReply && !sentViaMcpRef.current) {
+          await this.messaging.sendText(chatId, fullReply);
+        }
+      };
+
+      if (this.queryTimeoutMs > 0) {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('QUERY_TIMEOUT')), this.queryTimeoutMs);
+        });
+        await Promise.race([runQuery(), timeoutPromise]);
+      } else {
+        await runQuery();
       }
 
       const assistantSentAt = Date.now();
@@ -121,7 +132,19 @@ export class HandleUserMessage {
         sentAt: assistantSentAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao consultar o assistente.';
+      const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
+      if (isTimeout) {
+        await this.session.append(chatId, {
+          role: 'user',
+          content: userContent,
+          sentAt: userSentAt,
+        });
+      }
+      const msg = isTimeout
+        ? 'A consulta demorou muito e foi cancelada. Tente de novo.'
+        : err instanceof Error
+          ? err.message
+          : 'Erro ao consultar o assistente.';
       await this.messaging.sendText(chatId, `Erro: ${msg}`);
     }
   }

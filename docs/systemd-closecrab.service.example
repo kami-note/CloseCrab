@@ -1,0 +1,26 @@
+# Exemplo de unit systemd para o CloseCrab (reinício automático em servidor Linux).
+# Copie para /etc/systemd/system/closecrab.service e ajuste User, WorkingDirectory e o caminho do node.
+#
+#   sudo cp docs/systemd-closecrab.service.example /etc/systemd/system/closecrab.service
+#   sudo nano /etc/systemd/system/closecrab.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable closecrab
+#   sudo systemctl start closecrab
+#   sudo systemctl status closecrab
+
+[Unit]
+Description=CloseCrab Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+User=SEU_USUARIO
+WorkingDirectory=/caminho/para/CloseCrab
+Environment=NODE_ENV=production
+EnvironmentFile=/caminho/para/CloseCrab/.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
