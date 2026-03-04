@@ -1,11 +1,12 @@
 import type { ConversationTurn } from '../../domain/entities/ConversationTurn.js';
+import type { StickerEntry } from '../../domain/entities/StickerEntry.js';
 import type { IAssistantService } from '../../domain/ports/IAssistantService.js';
 import type { IConversationSessionRepository } from '../../domain/ports/IConversationSessionRepository.js';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 
 const INBOX_PROMPT = (chatId: string) =>
-  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Chat ID desta conversa: ${chatId}.`;
+  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens. Chat ID desta conversa: ${chatId}.`;
 
 function formatMeta(t: ConversationTurn): string {
   const parts: string[] = [];
@@ -29,6 +30,8 @@ function formatHistory(turns: ConversationTurn[]): string {
 export interface McpServersResult {
   mcpServers: Record<string, unknown>;
   sentViaMcpRef: { current: boolean };
+  /** Figurinha enviada nesta resposta (para gravar no histórico e manter contexto). */
+  sentStickerRef?: { current: StickerEntry | null };
 }
 
 /**
@@ -76,7 +79,7 @@ export class HandleUserMessage {
         ? `${historyBlock}${INBOX_PROMPT(chatId)}`
         : INBOX_PROMPT(chatId);
 
-      const { mcpServers, sentViaMcpRef } = this.getMcpServers(chatId);
+      const { mcpServers, sentViaMcpRef, sentStickerRef } = this.getMcpServers(chatId);
       const result = await this.assistant.query(prompt, {
         mcpServers,
       });
@@ -104,9 +107,16 @@ export class HandleUserMessage {
         content: userContent,
         sentAt: userSentAt,
       });
+
+      let assistantContent = fullReply;
+      if (sentStickerRef?.current) {
+        const s = sentStickerRef.current;
+        const stickerNote = `[Figurinha enviada: ${s.id} — "${s.name}" (${s.sentiment})]`;
+        assistantContent = fullReply ? `${fullReply}\n${stickerNote}` : stickerNote;
+      }
       await this.session.append(chatId, {
         role: 'assistant',
-        content: fullReply,
+        content: assistantContent,
         sentAt: assistantSentAt,
       });
     } catch (err) {

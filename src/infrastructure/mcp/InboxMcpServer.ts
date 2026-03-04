@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
+import type { StickerService } from '../stickers/StickerService.js';
+import type { StickerEntry } from '../stickers/StickerService.js';
 
 export interface InboxMcpServerOptions {
   inbox: IInboxRepository;
@@ -8,6 +10,12 @@ export interface InboxMcpServerOptions {
   sendToChat: (text: string) => Promise<void>;
   /** Definido quando send_message for chamado, para fallback no caso de uso. */
   sentViaMcpRef?: { current: boolean };
+  /** Preenchido com a figurinha enviada (id, name, sentiment) para gravar no histórico. */
+  sentStickerRef?: { current: StickerEntry | null };
+  /** Serviço de figurinhas: listagem paginada e envio. Se omitido, ferramentas de sticker não são expostas. */
+  stickerService?: StickerService;
+  /** Envia figurinha ao chat (id da figurinha, ex: "1-5"). Só usado se stickerService for passado. */
+  sendStickerToChat?: (stickerId: string) => Promise<void>;
 }
 
 /** Mensagens mais antigas que isso são desconsideradas no read_inbox. */
@@ -32,7 +40,7 @@ function timeAgo(ms: number, now: number = Date.now()): string {
  * e send_message(text) para enviar a resposta no chat.
  */
 export function createInboxMcpServer(options: InboxMcpServerOptions) {
-  const { inbox, sendToChat, sentViaMcpRef } = options;
+  const { inbox, sendToChat, sentViaMcpRef, sentStickerRef, stickerService, sendStickerToChat } = options;
 
   const readInboxTool = tool(
     'read_inbox',
@@ -68,9 +76,62 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     }
   );
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const stickerTools: any[] = [];
+  if (stickerService && sendStickerToChat) {
+    stickerTools.push(
+      tool(
+        'list_stickers',
+        'Lista as figurinhas disponíveis com paginação. As mais usadas aparecem primeiro. Use page e page_size para navegar (ex.: page=1, page_size=10). Retorna id, name, sentiment e use_count de cada figurinha.',
+        {
+          page: z.number().min(1).optional().describe('Página (1-based). Padrão: 1'),
+          page_size: z.number().min(1).max(50).optional().describe('Itens por página. Padrão: 10'),
+        },
+        async (args) => {
+          const page = args.page ?? 1;
+          const pageSize = args.page_size ?? 10;
+          const result = await stickerService.listStickers(page, pageSize);
+          const text = `Total: ${result.total} figurinhas. Página ${result.page} (${result.stickers.length} itens):\n${result.stickers
+            .map(
+              (s) =>
+                `- id="${s.id}" name="${s.name}" sentiment="${s.sentiment}" (usos: ${s.use_count})`
+            )
+            .join('\n')}`;
+          return { content: [{ type: 'text', text }] };
+        }
+      ),
+      tool(
+        'send_sticker',
+        'Envia uma figurinha ao chat do Telegram. Use o id retornado por list_stickers (ex.: "1-5"). A figurinha mais usada aparece primeiro na listagem.',
+        { sticker_id: z.string().describe('Id da figurinha (ex.: 1-5)') },
+        async (args) => {
+          const path = await stickerService.getStickerPath(args.sticker_id);
+          if (!path) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `Figurinha "${args.sticker_id}" não encontrada. Use list_stickers para ver os ids disponíveis.`,
+                },
+              ],
+            };
+          }
+          await sendStickerToChat(args.sticker_id);
+          await stickerService.recordUsage(args.sticker_id);
+          if (sentViaMcpRef) sentViaMcpRef.current = true;
+          if (sentStickerRef) {
+            const entry = await stickerService.getStickerEntry(args.sticker_id);
+            sentStickerRef.current = entry ?? { id: args.sticker_id, name: args.sticker_id, sentiment: '' };
+          }
+          return { content: [{ type: 'text', text: 'Figurinha enviada.' }] };
+        }
+      )
+    );
+  }
+
   return createSdkMcpServer({
     name: 'inbox',
     version: '1.0.0',
-    tools: [readInboxTool, sendMessageTool],
+    tools: [readInboxTool, sendMessageTool, ...stickerTools] as Parameters<typeof createSdkMcpServer>[0]['tools'],
   });
 }

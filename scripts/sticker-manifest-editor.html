@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Editor de manifest – Pacote 1</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.25rem; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; display: flex; gap: 1rem; align-items: flex-start; }
+    .card img { width: 120px; height: 120px; object-fit: contain; background: #f0f0f0; border-radius: 4px; }
+    .fields { flex: 1; }
+    .fields label { display: block; margin-top: 0.5rem; font-weight: 600; font-size: 0.85rem; }
+    .fields input, .fields textarea { width: 100%; padding: 0.35rem; margin-top: 0.2rem; }
+    .id { color: #666; font-size: 0.9rem; }
+    .actions { margin-top: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .actions button { padding: 0.5rem 1rem; cursor: pointer; border-radius: 6px; border: 1px solid #333; background: #333; color: #fff; }
+    .actions button.secondary { background: #fff; color: #333; }
+    .actions a { padding: 0.5rem 1rem; border-radius: 6px; background: #0a0; color: #fff; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <h1>Figurinhas – Pacote 1</h1>
+  <p>Preencha <strong>name</strong> e <strong>sentiment</strong> para cada imagem. Depois use "Baixar manifest.json".</p>
+  <div id="cards"></div>
+  <div class="actions">
+    <button type="button" id="download">Baixar manifest.json</button>
+    <button type="button" class="secondary" id="load">Carregar do manifest atual</button>
+  </div>
+
+  <script>
+    // Servir a raiz do projeto (ex.: npx serve .) e abrir /scripts/sticker-manifest-editor.html
+    const PACK_DIR = '/data/stickers/anime-pack/1';
+    let items = [];
+
+    async function loadManifest() {
+      try {
+        const r = await fetch(`${PACK_DIR}/manifest.json`);
+        const data = await r.json();
+        items = data;
+        render();
+      } catch (e) {
+        console.error(e);
+        alert('Não foi possível carregar manifest.json. Abra esta página servida por um servidor local (ex.: npx serve .) a partir da pasta scripts/ ou ajuste PACK_DIR.');
+      }
+    }
+
+    function render() {
+      const container = document.getElementById('cards');
+      container.innerHTML = items.map((item, i) => {
+        const num = i + 1;
+        const imgSrc = `${PACK_DIR}/${num}.webp`;
+        return `
+          <div class="card" data-idx="${i}">
+            <img src="${imgSrc}" alt="${item.id}" onerror="this.src=''"/>
+            <div class="fields">
+              <span class="id">${item.id}</span>
+              <label>Nome</label>
+              <input type="text" data-field="name" value="${escapeAttr(item.name)}" placeholder="Ex: Cara de susto"/>
+              <label>Sentimento</label>
+              <input type="text" data-field="sentiment" value="${escapeAttr(item.sentiment)}" placeholder="Ex: surpresa, alegria, carinho"/>
+            </div>
+          </div>`;
+      }).join('');
+      container.querySelectorAll('input').forEach(input => {
+        input.addEventListener('change', (e) => {
+          const card = e.target.closest('.card');
+          const idx = parseInt(card.dataset.idx, 10);
+          const field = e.target.dataset.field;
+          items[idx][field] = e.target.value;
+        });
+      });
+    }
+
+    function escapeAttr(s) {
+      if (s == null) return '';
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    document.getElementById('download').onclick = () => {
+      const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'manifest.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    document.getElementById('load').onclick = loadManifest;
+
+    loadManifest();
+  </script>
+</body>
+</html>

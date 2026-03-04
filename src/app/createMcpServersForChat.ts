@@ -1,0 +1,49 @@
+import type { StickerEntry } from '../domain/entities/StickerEntry.js';
+import type { IInboxRepository } from '../domain/ports/IInboxRepository.js';
+import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
+import type { McpServersResult } from '../application/use-cases/HandleUserMessage.js';
+import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
+import type { StickerService } from '../infrastructure/stickers/StickerService.js';
+
+export interface McpServersFactoryDeps {
+  inbox: IInboxRepository;
+  messaging: IMessagingClient;
+  stickerService: StickerService;
+}
+
+/**
+ * Cria a função que, para cada chatId, retorna os servidores MCP do inbox
+ * (read_inbox, send_message, list_stickers, send_sticker).
+ * Reutilizável para testes ou outros pontos de entrada.
+ */
+export function createMcpServersFactory(deps: McpServersFactoryDeps): (chatId: string) => McpServersResult {
+  const { inbox, messaging, stickerService } = deps;
+
+  return (chatId: string) => {
+    const sentViaMcpRef = { current: false };
+    const sentStickerRef: { current: StickerEntry | null } = { current: null };
+    const sendToChat = (text: string) => messaging.sendText(chatId, text);
+    const sendStickerToChat =
+      typeof messaging.sendSticker === 'function'
+        ? async (stickerId: string) => {
+            const path = await stickerService.getStickerPath(stickerId);
+            if (path) await messaging.sendSticker!(chatId, path);
+          }
+        : undefined;
+
+    return {
+      mcpServers: {
+        inbox: createInboxMcpServer({
+          inbox,
+          sendToChat,
+          sentViaMcpRef,
+          sentStickerRef,
+          stickerService,
+          sendStickerToChat,
+        }),
+      },
+      sentViaMcpRef,
+      sentStickerRef,
+    };
+  };
+}

@@ -1,4 +1,4 @@
-import { Telegraf } from 'telegraf';
+import { Telegraf, Input } from 'telegraf';
 import type { IMessagingClient, IncomingMessage, MessageHandler } from '../../domain/ports/IMessagingClient.js';
 
 /**
@@ -19,6 +19,13 @@ export class TelegramClientAdapter implements IMessagingClient {
 
   async sendTyping(chatId: string): Promise<void> {
     await this.bot.telegram.sendChatAction(chatId, 'typing');
+  }
+
+  /** Envia uma figurinha ao chat. pathOrFileId: caminho absoluto do .webp ou file_id do Telegram. */
+  async sendSticker(chatId: string, pathOrFileId: string): Promise<void> {
+    const isPath = pathOrFileId.includes('/') || pathOrFileId.includes('\\') || pathOrFileId.endsWith('.webp');
+    const sticker = isPath ? Input.fromLocalFile(pathOrFileId, 'sticker.webp') : pathOrFileId;
+    await this.bot.telegram.sendSticker(chatId, sticker);
   }
 
   async start(): Promise<void> {

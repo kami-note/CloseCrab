@@ -14,6 +14,11 @@ export interface IMessagingClient {
   sendTyping(chatId: string): Promise<void>;
 
   /**
+   * Envia uma figurinha ao chat. pathOrFileId: caminho absoluto do .webp ou file_id do Telegram.
+   */
+  sendSticker?(chatId: string, pathOrFileId: string): Promise<void>;
+
+  /**
    * Inicia o cliente (ex.: polling ou webhook).
    */
   start(): Promise<void>;

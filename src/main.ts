@@ -1,37 +1,19 @@
-import 'dotenv/config';
 import { Telegraf } from 'telegraf';
+import { telegram, conversation, stickers, qwen } from './config/env.js';
 import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from './infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from './infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from './infrastructure/session/FileConversationSessionRepository.js';
-import { createInboxMcpServer } from './infrastructure/mcp/InboxMcpServer.js';
+import { StickerService } from './infrastructure/stickers/StickerService.js';
+import { createMcpServersFactory } from './app/createMcpServersForChat.js';
 import { HandleUserMessage } from './application/use-cases/HandleUserMessage.js';
 import { TelegramBotController } from './interfaces/telegram/TelegramBotController.js';
 
-const QWEN_CWD = process.env.QWEN_CWD ?? process.cwd();
-const QWEN_MODEL = process.env.QWEN_MODEL;
-
-/** Lista de chat IDs permitidos (vírgula). Se vazio, qualquer um pode usar. */
-const ALLOWED_CHAT_IDS =
-  process.env.TELEGRAM_ALLOWED_CHAT_IDS?.split(',')
-    .map((s) => s.trim())
-    .filter(Boolean) ?? null;
-
-function getBotToken(): string {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) {
-    console.error('Defina TELEGRAM_BOT_TOKEN no ambiente ou em .env');
-    process.exit(1);
-  }
-  return token;
-}
-const BOT_TOKEN = getBotToken();
-
 async function main(): Promise<void> {
   const assistant = new QwenAssistantAdapter({
-    cwd: QWEN_CWD,
-    model: QWEN_MODEL,
-    maxSessionTurns: 20,
+    cwd: qwen.cwd,
+    model: qwen.model,
+    maxSessionTurns: qwen.maxSessionTurns,
   });
 
   const available = await assistant.isAvailable();
@@ -42,27 +24,13 @@ async function main(): Promise<void> {
   }
 
   const inbox = new InMemoryInboxRepository();
-  /** Histórico de conversa persiste em arquivo para manter contexto após reinício. */
-  const sessionsDir = process.env.CONVERSATION_SESSIONS_DIR ?? './data/sessions';
-  const session = new FileConversationSessionRepository(sessionsDir);
+  const session = new FileConversationSessionRepository(conversation.sessionsDir);
+  const stickerService = new StickerService(stickers.dir, stickers.usagePath);
 
-  const bot = new Telegraf(BOT_TOKEN);
+  const bot = new Telegraf(telegram.getBotToken());
   const messaging = new TelegramClientAdapter(bot);
 
-  // Nova instância do servidor MCP a cada query: o SDK só permite uma conexão por instância.
-  const getMcpServers = (chatId: string) => {
-    const sentViaMcpRef = { current: false };
-    return {
-      mcpServers: {
-        inbox: createInboxMcpServer({
-          inbox,
-          sendToChat: (text) => messaging.sendText(chatId, text),
-          sentViaMcpRef,
-        }),
-      },
-      sentViaMcpRef,
-    };
-  };
+  const getMcpServers = createMcpServersFactory({ inbox, messaging, stickerService });
 
   const handleUserMessage = new HandleUserMessage(
     assistant,
@@ -70,11 +38,11 @@ async function main(): Promise<void> {
     inbox,
     session,
     getMcpServers,
-    ALLOWED_CHAT_IDS,
-    10 // janela: últimas 10 trocas por chat
+    telegram.allowedChatIds,
+    conversation.windowSize
   );
-  const controller = new TelegramBotController(handleUserMessage);
 
+  const controller = new TelegramBotController(handleUserMessage);
   messaging.onMessage((msg) => controller.handle(msg));
 
   await messaging.start();
