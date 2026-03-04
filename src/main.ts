@@ -3,6 +3,7 @@ import { Telegraf } from 'telegraf';
 import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from './infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from './infrastructure/inbox/InMemoryInboxRepository.js';
+import { FileConversationSessionRepository } from './infrastructure/session/FileConversationSessionRepository.js';
 import { createInboxMcpServer } from './infrastructure/mcp/InboxMcpServer.js';
 import { HandleUserMessage } from './application/use-cases/HandleUserMessage.js';
 import { TelegramBotController } from './interfaces/telegram/TelegramBotController.js';
@@ -41,6 +42,9 @@ async function main(): Promise<void> {
   }
 
   const inbox = new InMemoryInboxRepository();
+  /** Histórico de conversa persiste em arquivo para manter contexto após reinício. */
+  const sessionsDir = process.env.CONVERSATION_SESSIONS_DIR ?? './data/sessions';
+  const session = new FileConversationSessionRepository(sessionsDir);
 
   const bot = new Telegraf(BOT_TOKEN);
   const messaging = new TelegramClientAdapter(bot);
@@ -64,8 +68,10 @@ async function main(): Promise<void> {
     assistant,
     messaging,
     inbox,
+    session,
     getMcpServers,
-    ALLOWED_CHAT_IDS
+    ALLOWED_CHAT_IDS,
+    10 // janela: últimas 10 trocas por chat
   );
   const controller = new TelegramBotController(handleUserMessage);
 

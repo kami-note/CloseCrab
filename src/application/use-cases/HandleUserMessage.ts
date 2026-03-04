@@ -1,9 +1,30 @@
+import type { ConversationTurn } from '../../domain/entities/ConversationTurn.js';
 import type { IAssistantService } from '../../domain/ports/IAssistantService.js';
+import type { IConversationSessionRepository } from '../../domain/ports/IConversationSessionRepository.js';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 
 const INBOX_PROMPT = (chatId: string) =>
   `Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Chat ID desta conversa: ${chatId}.`;
+
+function formatMeta(t: ConversationTurn): string {
+  const parts: string[] = [];
+  parts.push(`enviada em ${new Date(t.sentAt).toLocaleString('pt-BR')}`);
+  if (t.readAt != null) {
+    parts.push(`lida em ${new Date(t.readAt).toLocaleString('pt-BR')}`);
+  }
+  return parts.length > 0 ? ` (${parts.join('; ')})` : '';
+}
+
+function formatHistory(turns: ConversationTurn[]): string {
+  if (turns.length === 0) return '';
+  const lines = turns.map((t) => {
+    const who = t.role === 'user' ? 'Usuário' : 'Assistente';
+    const meta = formatMeta(t);
+    return `${who}: ${t.content}${meta}`;
+  });
+  return `Histórico recente da conversa (use como contexto; datas indicam quando foi enviada e quando foi lida):\n${lines.join('\n')}\n\n---\n\n`;
+}
 
 export interface McpServersResult {
   mcpServers: Record<string, unknown>;
@@ -12,6 +33,7 @@ export interface McpServersResult {
 
 /**
  * Caso de uso: mensagem vai para o inbox da IA; a IA lê e responde no chat via MCP.
+ * Mantém histórico por chat com sliding window (últimas N trocas) para contexto.
  * Se allowedChatIds for informado, só esses chats podem usar o bot.
  */
 export class HandleUserMessage {
@@ -19,8 +41,11 @@ export class HandleUserMessage {
     private readonly assistant: IAssistantService,
     private readonly messaging: IMessagingClient,
     private readonly inbox: IInboxRepository,
+    private readonly session: IConversationSessionRepository,
     private readonly getMcpServers: (chatId: string) => McpServersResult,
-    private readonly allowedChatIds: string[] | null = null
+    private readonly allowedChatIds: string[] | null = null,
+    /** Número de trocas (user+assistant) a incluir no contexto. Default 10. */
+    private readonly conversationWindowSize: number = 10
   ) {}
 
   async execute(message: IncomingMessage): Promise<void> {
@@ -39,9 +64,20 @@ export class HandleUserMessage {
     this.inbox.push(chatId, { text: text.trim(), userId, username });
     await this.messaging.sendTyping(chatId);
 
+    const userContent = text.trim();
+    const userSentAt = Date.now();
+
     try {
+      await this.session.markLastAssistantReadAt(chatId, userSentAt);
+
+      const recent = await this.session.getRecent(chatId, this.conversationWindowSize);
+      const historyBlock = formatHistory(recent);
+      const prompt = historyBlock
+        ? `${historyBlock}${INBOX_PROMPT(chatId)}`
+        : INBOX_PROMPT(chatId);
+
       const { mcpServers, sentViaMcpRef } = this.getMcpServers(chatId);
-      const result = await this.assistant.query(INBOX_PROMPT(chatId), {
+      const result = await this.assistant.query(prompt, {
         mcpServers,
       });
 
@@ -61,6 +97,18 @@ export class HandleUserMessage {
       if (fullReply && !sentViaMcpRef.current) {
         await this.messaging.sendText(chatId, fullReply);
       }
+
+      const assistantSentAt = Date.now();
+      await this.session.append(chatId, {
+        role: 'user',
+        content: userContent,
+        sentAt: userSentAt,
+      });
+      await this.session.append(chatId, {
+        role: 'assistant',
+        content: fullReply,
+        sentAt: assistantSentAt,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao consultar o assistente.';
       await this.messaging.sendText(chatId, `Erro: ${msg}`);
