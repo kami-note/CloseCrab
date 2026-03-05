@@ -1,5 +1,14 @@
 import type { ConversationTurn } from '../../domain/entities/ConversationTurn.js';
+import type { FactualMemoryEntry } from '../../domain/entities/FactualMemoryEntry.js';
 import type { SubagentRegistry } from '../../domain/entities/SubagentDefinition.js';
+
+/** Opções extras para o prompt: memória factual e bloco de resumo (contexto compactado). */
+export interface BuildPromptOptions {
+  factualMemory?: FactualMemoryEntry[];
+  /** Aviso quando há mais fatos que o injetado (ex.: "Há mais fatos; use list_facts para buscar."). */
+  factualMemoryHint?: string;
+  summaryBlock?: string;
+}
 
 function formatMeta(t: ConversationTurn): string {
   const parts: string[] = [];
@@ -18,6 +27,14 @@ function formatHistory(turns: ConversationTurn[]): string {
     return `${who}: ${t.content}${meta}`;
   });
   return `Histórico recente da conversa (use como contexto; datas indicam quando foi enviada e quando foi lida):\n${lines.join('\n')}\n\n---\n\n`;
+}
+
+function formatFactualMemory(entries: FactualMemoryEntry[], hint?: string): string {
+  if (entries.length === 0) return '';
+  const lines = entries.map((e) => (e.category ? `- [${e.category}] ${e.fact}` : `- ${e.fact}`));
+  const block = `Memória factual (coisas que você já sabe sobre este chat/usuário; use para não repetir perguntas e manter coerência):\n${lines.join('\n')}`;
+  const suffix = hint ? `\n${hint}` : '';
+  return `${block}${suffix}\n\n---\n\n`;
 }
 
 function buildSubagentBlock(registry: SubagentRegistry): string {
@@ -48,23 +65,32 @@ function buildInboxPrompt(chatId: string, subagentBlock: string): string {
 }
 
 /**
- * Single Responsibility: montar o prompt da conversa (histórico + instruções do inbox).
+ * Single Responsibility: montar o prompt da conversa (memória factual + resumo + histórico + instruções do inbox).
  * Abstração permite trocar o formato ou a mensagem de sistema sem alterar o use case (Open/Closed).
  */
 export interface IConversationPromptBuilder {
-  build(chatId: string, recentTurns: ConversationTurn[]): string;
+  build(chatId: string, recentTurns: ConversationTurn[], options?: BuildPromptOptions): string;
 }
 
 /**
- * Implementação que usa sliding window de turnos e INBOX_PROMPT.
+ * Implementação que usa sliding window de turnos, memória factual opcional, resumo compactado e INBOX_PROMPT.
  */
 export class ConversationPromptBuilder implements IConversationPromptBuilder {
   constructor(private readonly subagentRegistry?: SubagentRegistry) {}
 
-  build(chatId: string, recentTurns: ConversationTurn[]): string {
+  build(chatId: string, recentTurns: ConversationTurn[], options?: BuildPromptOptions): string {
     const subagentBlock = this.subagentRegistry ? buildSubagentBlock(this.subagentRegistry) : '';
     const prompt = buildInboxPrompt(chatId, subagentBlock);
+    const parts: string[] = [];
+    if (options?.factualMemory?.length) {
+      parts.push(formatFactualMemory(options.factualMemory, options.factualMemoryHint));
+    }
+    if (options?.summaryBlock) {
+      parts.push(options.summaryBlock);
+    }
     const historyBlock = formatHistory(recentTurns);
-    return historyBlock ? `${historyBlock}${prompt}` : prompt;
+    if (historyBlock) parts.push(historyBlock);
+    parts.push(prompt);
+    return parts.join('');
   }
 }

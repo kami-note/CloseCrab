@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
+import type { IFactualMemoryRepository } from '../../domain/ports/IFactualMemoryRepository.js';
 import type { StickerService } from '../stickers/StickerService.js';
 import type { StickerEntry } from '../../domain/entities/StickerEntry.js';
 
@@ -16,6 +17,8 @@ export interface InboxMcpServerOptions {
   stickerService?: StickerService;
   /** Envia figurinha ao chat (id da figurinha, ex: "1-5"). Só usado se stickerService for passado. */
   sendStickerToChat?: (stickerId: string) => Promise<void>;
+  /** Repositório de memória factual + chatId para a IA registrar fatos (save_fact, list_facts). */
+  factualMemory?: { repo: IFactualMemoryRepository; chatId: string };
 }
 
 /** Mensagens mais antigas que isso são desconsideradas no read_inbox. */
@@ -40,7 +43,15 @@ function timeAgo(ms: number, now: number = Date.now()): string {
  * e send_message(text) para enviar a resposta no chat.
  */
 export function createInboxMcpServer(options: InboxMcpServerOptions) {
-  const { inbox, sendToChat, sentViaMcpRef, sentStickerRef, stickerService, sendStickerToChat } = options;
+  const {
+    inbox,
+    sendToChat,
+    sentViaMcpRef,
+    sentStickerRef,
+    stickerService,
+    sendStickerToChat,
+    factualMemory,
+  } = options;
 
   const readInboxTool = tool(
     'read_inbox',
@@ -76,7 +87,89 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     }
   );
 
-  type SdkTool = Parameters<typeof createSdkMcpServer>[0]['tools'][number];
+  type ToolsParam = Parameters<typeof createSdkMcpServer>[0]['tools'];
+  type SdkTool = NonNullable<ToolsParam> extends (infer E)[] ? E : never;
+  const memoryTools: SdkTool[] = [];
+  if (factualMemory) {
+    const { repo, chatId } = factualMemory;
+    memoryTools.push(
+      tool(
+        'save_fact',
+        'Registra um fato na memória factual deste chat (ex.: preferência do usuário, nome, dado mencionado). Use para não esquecer informações importantes e não repetir perguntas. Passe o texto do fato e opcionalmente uma categoria (ex.: preferência, lembrete, dado_pessoal).',
+        {
+          fact: z.string().describe('Texto do fato a memorizar'),
+          category: z.string().optional().describe('Categoria opcional (ex.: preferência, lembrete)'),
+        },
+        async (args) => {
+          const entry = await repo.add(chatId, { fact: args.fact.trim(), category: args.category?.trim() });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Fato registrado (id: ${entry.id}). Será incluído no contexto das próximas mensagens.`,
+              },
+            ],
+          };
+        }
+      ),
+      tool(
+        'list_facts',
+        'Lista os fatos da memória factual com paginação. Com muitos fatos, use page e page_size (ex.: page=1, page_size=20). Opcionalmente filtre por category (ex.: preferência, lembrete). Os mais antigos vêm primeiro.',
+        {
+          page: z.number().min(1).optional().describe('Página (1-based). Padrão: 1'),
+          page_size: z.number().min(1).max(100).optional().describe('Itens por página. Padrão: 20'),
+          category: z.string().optional().describe('Filtrar por categoria (ex.: preferência, lembrete)'),
+        },
+        async (args) => {
+          let entries = await repo.getForChat(chatId);
+          if (args.category?.trim()) {
+            const cat = args.category.trim().toLowerCase();
+            entries = entries.filter((e) => e.category?.toLowerCase() === cat);
+          }
+          const total = entries.length;
+          const page = args.page ?? 1;
+          const pageSize = args.page_size ?? 20;
+          const start = (page - 1) * pageSize;
+          const pageEntries = entries.slice(start, start + pageSize);
+          const text =
+            total === 0
+              ? 'Nenhum fato na memória deste chat.'
+              : `Total: ${total} fato(s). Página ${page} (${pageEntries.length} itens):\n` +
+                pageEntries
+                  .map((e) => (e.category ? `- [${e.category}] ${e.fact} (id: ${e.id})` : `- ${e.fact} (id: ${e.id})`))
+                  .join('\n');
+          return { content: [{ type: 'text', text }] };
+        }
+      ),
+      tool(
+        'get_fact',
+        'Busca um fato específico pelo id (os ids aparecem em list_facts). Use quando o usuário pedir para ver, corrigir ou lembrar um fato em particular.',
+        { fact_id: z.string().describe('Id do fato (ex.: UUID retornado em list_facts ou save_fact)') },
+        async (args) => {
+          const entries = await repo.getForChat(chatId);
+          const entry = entries.find((e) => e.id === args.fact_id.trim());
+          const text = entry
+            ? (entry.category ? `[${entry.category}] ${entry.fact}` : entry.fact) +
+              ` (registrado em ${new Date(entry.createdAt).toLocaleString('pt-BR')})`
+            : 'Fato não encontrado com esse id. Use list_facts para ver os ids disponíveis.';
+          return { content: [{ type: 'text', text }] };
+        }
+      ),
+      tool(
+        'remove_fact',
+        'Remove um fato da memória pelo id (os ids aparecem em list_facts). Use quando o usuário pedir para esquecer, apagar ou corrigir um fato (apague o antigo e salve o novo com save_fact).',
+        { fact_id: z.string().describe('Id do fato a remover') },
+        async (args) => {
+          const removed = await repo.remove(chatId, args.fact_id.trim());
+          const text = removed
+            ? 'Fato removido da memória.'
+            : 'Fato não encontrado com esse id. Use list_facts para ver os ids disponíveis.';
+          return { content: [{ type: 'text', text }] };
+        }
+      )
+    );
+  }
+
   const stickerTools: SdkTool[] = [];
   if (stickerService && sendStickerToChat) {
     stickerTools.push(
@@ -129,9 +222,10 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     );
   }
 
+  const allTools: SdkTool[] = [readInboxTool, sendMessageTool, ...memoryTools, ...stickerTools];
   return createSdkMcpServer({
     name: 'inbox',
     version: '1.0.0',
-    tools: [readInboxTool, sendMessageTool, ...stickerTools] as Parameters<typeof createSdkMcpServer>[0]['tools'],
+    tools: allTools as Parameters<typeof createSdkMcpServer>[0]['tools'],
   });
 }

@@ -8,6 +8,8 @@ import { QwenAssistantAdapter } from '../infrastructure/qwen/QwenAssistantAdapte
 import { TelegramClientAdapter } from '../infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from '../infrastructure/session/FileConversationSessionRepository.js';
+import { SimpleContextCompressor } from '../infrastructure/session/SimpleContextCompressor.js';
+import { FileFactualMemoryRepository } from '../infrastructure/memory/FileFactualMemoryRepository.js';
 import { StickerService } from '../infrastructure/stickers/StickerService.js';
 import { FileTaskIndexRepository } from '../infrastructure/tasks/FileTaskIndexRepository.js';
 import { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -15,6 +17,7 @@ import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
+import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
 
 /**
  * Resultado do Composition Root: aplicação montada e pronta para iniciar.
@@ -41,6 +44,7 @@ export function createApp(): App {
 
   const inbox = new InMemoryInboxRepository();
   const session = new FileConversationSessionRepository(config.conversation.sessionsDir);
+  const factualMemory = new FileFactualMemoryRepository(config.factualMemory.dir);
   const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
   const taskIndex = new FileTaskIndexRepository(config.tasks.filePath);
 
@@ -64,10 +68,21 @@ export function createApp(): App {
     taskIndex,
     cronRunner,
     subagentRunner,
+    factualMemory,
   });
 
   const validator = new MessageValidator(config.telegram.allowedChatIds);
   const promptBuilder = new ConversationPromptBuilder(subagentRegistry);
+
+  const contextCompressor = config.conversation.compressionEnabled
+    ? new SimpleContextCompressor()
+    : undefined;
+  const compressionConfig: ContextCompressionConfig | undefined = config.conversation.compressionEnabled
+    ? {
+        keepLastFull: config.conversation.compressionKeepLastFull,
+        maxTurnsToLoad: config.conversation.compressionMaxTurnsToLoad,
+      }
+    : undefined;
 
   const handleUserMessage = new HandleUserMessage(
     assistant,
@@ -78,7 +93,11 @@ export function createApp(): App {
     validator,
     promptBuilder,
     config.conversation.windowSize,
-    config.qwen.queryTimeoutMs
+    config.qwen.queryTimeoutMs,
+    factualMemory,
+    config.factualMemory.maxInPrompt,
+    contextCompressor,
+    compressionConfig
   );
 
   const controller = new TelegramBotController(handleUserMessage);

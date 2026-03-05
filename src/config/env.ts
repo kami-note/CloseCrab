@@ -12,6 +12,11 @@ const envSchema = z
     TELEGRAM_ALLOWED_CHAT_IDS: z.string().optional(),
     CONVERSATION_SESSIONS_DIR: z.string().default('./data/sessoes'),
     CONVERSATION_WINDOW_SIZE: z.string().default('10'),
+    CONVERSATION_COMPRESSION_ENABLED: z.string().optional(),
+    CONVERSATION_COMPRESSION_KEEP_LAST_FULL: z.string().optional(),
+    CONVERSATION_COMPRESSION_MAX_TURNS: z.string().optional(),
+    FACTUAL_MEMORY_DIR: z.string().optional(),
+    FACTUAL_MEMORY_MAX_IN_PROMPT: z.string().optional(),
     STICKERS_DIR: z.string().default('./data/stickers/anime-pack'),
     STICKERS_USAGE_PATH: z.string().default('./data/stickers/usage.json'),
     QWEN_CWD: z.string().optional(),
@@ -29,6 +34,15 @@ const envSchema = z
       0,
       parseInt(raw.QWEN_QUERY_TIMEOUT_MS ?? '300000', 10) || 0
     );
+    const compressionEnabled = /^(1|true|yes)$/i.test(raw.CONVERSATION_COMPRESSION_ENABLED ?? '');
+    const keepLastFull = Math.max(
+      2,
+      Math.min(20, parseInt(raw.CONVERSATION_COMPRESSION_KEEP_LAST_FULL ?? '6', 10) || 6)
+    );
+    const maxTurnsToLoad = Math.max(
+      keepLastFull + 2,
+      Math.min(200, parseInt(raw.CONVERSATION_COMPRESSION_MAX_TURNS ?? '30', 10) || 30)
+    );
     return {
       telegram: {
         getBotToken: () => raw.TELEGRAM_BOT_TOKEN,
@@ -37,6 +51,13 @@ const envSchema = z
       conversation: {
         sessionsDir: raw.CONVERSATION_SESSIONS_DIR,
         windowSize,
+        compressionEnabled,
+        compressionKeepLastFull: keepLastFull,
+        compressionMaxTurnsToLoad: maxTurnsToLoad,
+      },
+      factualMemory: {
+        dir: raw.FACTUAL_MEMORY_DIR ?? './data/factual-memory',
+        maxInPrompt: Math.max(10, Math.min(500, parseInt(raw.FACTUAL_MEMORY_MAX_IN_PROMPT ?? '50', 10) || 50)),
       },
       stickers: {
         dir: raw.STICKERS_DIR,

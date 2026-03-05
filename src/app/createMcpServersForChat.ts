@@ -1,5 +1,6 @@
 import type { StickerEntry } from '../domain/entities/StickerEntry.js';
 import type { IInboxRepository } from '../domain/ports/IInboxRepository.js';
+import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IMcpServersFactory, McpServersResult } from '../domain/ports/IMcpServersFactory.js';
 import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
@@ -17,6 +18,8 @@ export interface McpServersFactoryDeps {
   cronRunner: CronRunnerService;
   /** Runner de subagentes (opcional). Se presente, spawn_subagent fica disponível para a IA. */
   subagentRunner?: ISubagentRunner;
+  /** Repositório de memória factual (opcional). Se presente, save_fact e list_facts ficam disponíveis. */
+  factualMemory?: IFactualMemoryRepository;
 }
 
 /**
@@ -25,7 +28,8 @@ export interface McpServersFactoryDeps {
  * Reutilizável para testes ou outros pontos de entrada.
  */
 export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
-  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner } = deps;
+  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner, factualMemory } =
+    deps;
 
   const getForChat = (chatId: string): McpServersResult => {
     const sentViaMcpRef = { current: false };
@@ -49,6 +53,7 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
           sentStickerRef,
           stickerService,
           sendStickerToChat,
+          factualMemory: factualMemory ? { repo: factualMemory, chatId } : undefined,
         }),
         cronjob: createCronjobMcpServer({
           taskIndex,

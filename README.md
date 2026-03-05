@@ -11,10 +11,15 @@ Bot Telegram integrado ao **Qwen CLI** (SDK `@qwen-code/sdk`) usando **Clean Arc
 
 ## Arquitetura
 
-- **Domain**: entidades (`Message`, `QueryResult`, `InboxMessage`), portas (`IAssistantService`, `IMessagingClient`, `IInboxRepository`).
-- **Application**: caso de uso `HandleUserMessage` (mensagem → inbox → query com MCP → resposta).
-- **Infrastructure**: `QwenAssistantAdapter`, `TelegramClientAdapter`, `InMemoryInboxRepository`, MCP server do inbox (`createInboxMcpServer`).
+- **Domain**: entidades (`Message`, `QueryResult`, `InboxMessage`, `FactualMemoryEntry`), portas (`IAssistantService`, `IMessagingClient`, `IInboxRepository`, `IFactualMemoryRepository`, `IContextCompressor`).
+- **Application**: caso de uso `HandleUserMessage` (mensagem → inbox → query com MCP → resposta); memória factual e compactação de contexto opcionais.
+- **Infrastructure**: `QwenAssistantAdapter`, `TelegramClientAdapter`, `InMemoryInboxRepository`, `FileFactualMemoryRepository`, `SimpleContextCompressor`, MCP server do inbox (`createInboxMcpServer`).
 - **Interfaces**: `TelegramBotController` liga mensagens do Telegram ao caso de uso.
+
+### Memória factual e compactação de contexto
+
+- **Memória factual**: a IA pode usar as ferramentas MCP `save_fact` e `list_facts` para registrar fatos por chat (preferências, dados mencionados). Esses fatos são injetados no prompt das próximas mensagens, sem depender só do histórico bruto.
+- **Compactação de contexto**: com `CONVERSATION_COMPRESSION_ENABLED=1`, o sistema carrega mais turnos do histórico e mantém apenas os últimos N completos; os mais antigos viram um bloco de resumo truncado (previsível, sem eliminar informação crítica).
 
 ## Pré-requisitos
 
@@ -52,6 +57,11 @@ npm run build && pm2 start ecosystem.config.cjs
 | `TELEGRAM_ALLOWED_CHAT_IDS`  | Não         | Chat IDs permitidos (vírgula). **Recomendado em escritório.** |
 | `CONVERSATION_SESSIONS_DIR` | Não         | Diretório das sessões (padrão: `./data/sessoes`)       |
 | `CONVERSATION_WINDOW_SIZE`   | Não         | Trocas no contexto (padrão: 10)                        |
+| `CONVERSATION_COMPRESSION_ENABLED` | Não | `1`/`true`/`yes` ativa compactação (turnos antigos → resumo; últimos N completos) |
+| `CONVERSATION_COMPRESSION_KEEP_LAST_FULL` | Não | Turnos a manter completos (padrão: 6) |
+| `CONVERSATION_COMPRESSION_MAX_TURNS` | Não | Turnos a carregar para compactar (padrão: 30) |
+| `FACTUAL_MEMORY_DIR` | Não | Diretório da memória factual por chat (padrão: `./data/factual-memory`) |
+| `FACTUAL_MEMORY_MAX_IN_PROMPT` | Não | Máximo de fatos no prompt (últimos N; padrão: 50). Com milhares, use list_facts paginado. |
 | `STICKERS_DIR`              | Não         | Pasta com pacotes de figurinhas (padrão: `./data/stickers/anime-pack`) |
 | `STICKERS_USAGE_PATH`       | Não         | JSON de contagem de uso das figurinhas (padrão: `./data/stickers/usage.json`) |
 | `QWEN_CWD`                  | Não         | Diretório de trabalho do Qwen                          |

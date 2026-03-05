@@ -1,7 +1,9 @@
 import type { ConversationTurn } from '../../domain/entities/ConversationTurn.js';
 import type { StickerEntry } from '../../domain/entities/StickerEntry.js';
 import type { IAssistantService } from '../../domain/ports/IAssistantService.js';
+import type { IContextCompressor } from '../../domain/ports/IContextCompressor.js';
 import type { IConversationSessionRepository } from '../../domain/ports/IConversationSessionRepository.js';
+import type { IFactualMemoryRepository } from '../../domain/ports/IFactualMemoryRepository.js';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMcpServersFactory } from '../../domain/ports/IMcpServersFactory.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
@@ -17,6 +19,14 @@ import type { IMessageValidator } from '../services/MessageValidator.js';
  * - OCP: novos validadores ou builders podem ser injetados sem alterar esta classe.
  * - DIP: depende de portas (interfaces), não de implementações concretas.
  */
+/** Opções de compactação de contexto (quando IContextCompressor é injetado). */
+export interface ContextCompressionConfig {
+  /** Quantos turnos manter completos (nunca compactar nem eliminar). */
+  keepLastFull: number;
+  /** Quantos turnos carregar do histórico para então compactar os mais antigos. */
+  maxTurnsToLoad: number;
+}
+
 export class HandleUserMessage {
   constructor(
     private readonly assistant: IAssistantService,
@@ -29,7 +39,15 @@ export class HandleUserMessage {
     /** Número de trocas (user+assistant) a incluir no contexto. Default 10. */
     private readonly conversationWindowSize: number = 10,
     /** Timeout da consulta em ms. 0 = sem timeout. */
-    private readonly queryTimeoutMs: number = 0
+    private readonly queryTimeoutMs: number = 0,
+    /** Repositório de memória factual (opcional). Se presente, fatos do chat são injetados no prompt. */
+    private readonly factualMemory?: IFactualMemoryRepository,
+    /** Máximo de fatos a injetar no prompt (evita estourar contexto com milhares). Últimos N por createdAt. */
+    private readonly factualMemoryMaxInPrompt: number = 50,
+    /** Compressor de contexto (opcional). Se presente, turnos antigos são compactados; últimos keepLastFull ficam completos. */
+    private readonly contextCompressor?: IContextCompressor,
+    /** Config da compactação (usado só quando contextCompressor está presente). */
+    private readonly compressionConfig?: ContextCompressionConfig
   ) {}
 
   async execute(message: IncomingMessage): Promise<void> {
@@ -50,8 +68,37 @@ export class HandleUserMessage {
     try {
       await this.session.markLastAssistantReadAt(chatId, userSentAt);
 
-      const recent = await this.session.getRecent(chatId, this.conversationWindowSize);
-      const prompt = this.promptBuilder.build(chatId, recent);
+      let recentTurns: ConversationTurn[];
+      let summaryBlock: string | undefined;
+      if (this.contextCompressor && this.compressionConfig) {
+        const { keepLastFull, maxTurnsToLoad } = this.compressionConfig;
+        const turns = await this.session.getRecent(chatId, maxTurnsToLoad);
+        const prepared = this.contextCompressor.prepareContext(turns, {
+          keepLastFull,
+          maxCharsPerOldTurn: 120,
+        });
+        recentTurns = prepared.recentTurns;
+        summaryBlock = prepared.summaryBlock || undefined;
+      } else {
+        recentTurns = await this.session.getRecent(chatId, this.conversationWindowSize);
+      }
+
+      let factsForPrompt: Awaited<ReturnType<IFactualMemoryRepository['getForChat']>> = [];
+      let factualMemoryHint: string | undefined;
+      if (this.factualMemory) {
+        const all = await this.factualMemory.getForChat(chatId);
+        if (all.length > this.factualMemoryMaxInPrompt) {
+          factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
+          factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes. Use list_facts (com page/page_size ou category) para buscar outros.`;
+        } else {
+          factsForPrompt = all;
+        }
+      }
+      const prompt = this.promptBuilder.build(chatId, recentTurns, {
+        factualMemory: factsForPrompt.length > 0 ? factsForPrompt : undefined,
+        factualMemoryHint,
+        summaryBlock,
+      });
 
       const { mcpServers, sentViaMcpRef, sentStickerRef } = this.mcpServersFactory.getForChat(chatId);
 
