@@ -28,8 +28,10 @@ function buildSubagentBlock(registry: SubagentRegistry): string {
   return lines.length > 0 ? `\nSubagentes disponíveis (spawn_subagent com subagent_id):\n${lines.join('\n')}\n` : '';
 }
 
+const TELEGRAM_FORMAT = `Formato das respostas: você está no Telegram. Escreva sempre em texto simples, sem Markdown (não use **, *, _, \`, listas com -/*, blocos de código em markdown, etc.). Use boa gramática em português e seja conciso: evite verbosidade e formatação desnecessária para economizar tokens e facilitar a leitura no celular.`;
+
 const INBOX_BASE = (chatId: string) =>
-  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens.`;
+  `Responda sempre em português. ${TELEGRAM_FORMAT} Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens.`;
 
 const CRONJOB_INSTRUCTIONS = `Você também tem o MCP cronjob: pode agendar lembretes com schedule_cron (expressão cron, ex. "0 9 * * *" para todo dia às 9h) ou schedule_at (uma vez em data/hora ou em X minutos); use list_scheduled e list_running para ver o que está agendado ou rodando; cancel_task para cancelar; register_subagent para indexar um subagente rodando em paralelo e mark_subagent_completed quando terminar.`;
 

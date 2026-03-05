@@ -67,7 +67,7 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
 
   const sendMessageTool = tool(
     'send_message',
-    'Envia sua resposta para o usuário no Telegram. Use esta ferramenta para mandar sua mensagem final ao usuário no chat. Passe o texto completo da sua resposta.',
+    'Envia sua resposta para o usuário no Telegram. Use texto simples (sem Markdown: sem **, *, _, `, listas em markdown, etc.). Passe o texto completo da sua resposta, conciso e com boa gramática.',
     { text: z.string() },
     async (args) => {
       if (sentViaMcpRef) sentViaMcpRef.current = true;

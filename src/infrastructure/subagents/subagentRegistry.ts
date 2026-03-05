@@ -12,7 +12,7 @@ const DEFINITIONS: SubagentDefinition[] = [
     whenToUse: 'Quando precisar buscar informações objetivas, fatos, fontes ou pesquisar um tópico na web.',
     systemPrompt:
       'Você é um assistente de pesquisa. Use web_search e web_fetch para buscar informações na web. Responda sempre em português de forma objetiva e bem fundamentada. Foque em fatos e fontes. Seja conciso.',
-    maxSessionTurns: 5,
+    maxSessionTurns: 15, // pesquisa exige vários turnos (busca + fetch + síntese); 5 causava exit 53 (FatalTurnLimitedError)
     toolsDescription: 'web_search, web_fetch, report_to_main (background)',
     queryOptions: {
       coreTools: ['web_search', 'web_fetch'],
@@ -51,7 +51,7 @@ const DEFINITIONS: SubagentDefinition[] = [
     whenToUse: 'Quando a tarefa não se encaixa nos outros subagentes.',
     systemPrompt:
       'Você é um assistente geral. Responda sempre em português de forma clara e útil. Seja direto. Pode usar web_search se precisar de informações atualizadas.',
-    maxSessionTurns: 5,
+    maxSessionTurns: 12, // tarefas com web_search podem precisar de vários turnos; evita exit 53 (FatalTurnLimitedError)
     toolsDescription: 'web_search, web_fetch, report_to_main (background)',
     queryOptions: {
       coreTools: ['web_search', 'web_fetch'],
