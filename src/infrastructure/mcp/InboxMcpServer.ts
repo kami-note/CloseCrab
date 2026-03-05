@@ -18,7 +18,16 @@ export interface InboxMcpServerOptions {
   /** Envia figurinha ao chat (id da figurinha, ex: "1-5"). Só usado se stickerService for passado. */
   sendStickerToChat?: (stickerId: string) => Promise<void>;
   /** Repositório de memória factual + chatId para a IA registrar fatos (save_fact, list_facts). */
-  factualMemory?: { repo: IFactualMemoryRepository; chatId: string };
+  factualMemory?: {
+    repo: IFactualMemoryRepository;
+    chatId: string;
+    /** Quando definido, save_fact traduz e gera embedding antes de salvar. */
+    enrichFactForSave?: (fact: string, category?: string) => Promise<{
+      fact: string;
+      category?: string;
+      embedding?: number[];
+    }>;
+  };
 }
 
 /** Mensagens mais antigas que isso são desconsideradas no read_inbox. */
@@ -101,7 +110,17 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
           category: z.string().optional().describe('Categoria opcional (ex.: preferência, lembrete)'),
         },
         async (args) => {
-          const entry = await repo.add(chatId, { fact: args.fact.trim(), category: args.category?.trim() });
+          const fact = args.fact.trim();
+          const category = args.category?.trim();
+          if (!fact) {
+            return {
+              content: [{ type: 'text', text: 'Texto do fato não pode ser vazio. Escreva o que deseja memorizar.' }],
+            };
+          }
+          const toAdd = factualMemory.enrichFactForSave
+            ? await factualMemory.enrichFactForSave(fact, category).catch(() => ({ fact, ...(category ? { category } : {}) }))
+            : { fact, ...(category ? { category } : {}) };
+          const entry = await repo.add(chatId, toAdd);
           return {
             content: [
               {

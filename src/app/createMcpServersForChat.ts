@@ -20,6 +20,12 @@ export interface McpServersFactoryDeps {
   subagentRunner?: ISubagentRunner;
   /** Repositório de memória factual (opcional). Se presente, save_fact e list_facts ficam disponíveis. */
   factualMemory?: IFactualMemoryRepository;
+  /** Quando definido, save_fact usa tradução + embedding antes de salvar (RAG). */
+  enrichFactForSave?: (fact: string, category?: string) => Promise<{
+    fact: string;
+    category?: string;
+    embedding?: number[];
+  }>;
 }
 
 /**
@@ -28,7 +34,7 @@ export interface McpServersFactoryDeps {
  * Reutilizável para testes ou outros pontos de entrada.
  */
 export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
-  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner, factualMemory } =
+  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner, factualMemory, enrichFactForSave } =
     deps;
 
   const getForChat = (chatId: string): McpServersResult => {
@@ -53,7 +59,9 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
           sentStickerRef,
           stickerService,
           sendStickerToChat,
-          factualMemory: factualMemory ? { repo: factualMemory, chatId } : undefined,
+          factualMemory: factualMemory
+            ? { repo: factualMemory, chatId, enrichFactForSave }
+            : undefined,
         }),
         cronjob: createCronjobMcpServer({
           taskIndex,

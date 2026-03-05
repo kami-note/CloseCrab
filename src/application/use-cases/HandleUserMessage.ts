@@ -8,6 +8,7 @@ import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
 import type { IMcpServersFactory } from '../../domain/ports/IMcpServersFactory.js';
 import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 import type { IConversationPromptBuilder } from '../services/ConversationPromptBuilder.js';
+import type { FactualMemoryRagPipeline } from '../services/FactualMemoryRagPipeline.js';
 import type { IMessageValidator } from '../services/MessageValidator.js';
 
 /**
@@ -44,6 +45,8 @@ export class HandleUserMessage {
     private readonly factualMemory?: IFactualMemoryRepository,
     /** Máximo de fatos a injetar no prompt (evita estourar contexto com milhares). Últimos N por createdAt. */
     private readonly factualMemoryMaxInPrompt: number = 50,
+    /** Pipeline RAG (opcional). Se presente e retornar fatos, usa busca por similaridade; senão fallback para últimos N. */
+    private readonly ragPipeline?: FactualMemoryRagPipeline,
     /** Compressor de contexto (opcional). Se presente, turnos antigos são compactados; últimos keepLastFull ficam completos. */
     private readonly contextCompressor?: IContextCompressor,
     /** Config da compactação (usado só quando contextCompressor está presente). */
@@ -86,12 +89,28 @@ export class HandleUserMessage {
       let factsForPrompt: Awaited<ReturnType<IFactualMemoryRepository['getForChat']>> = [];
       let factualMemoryHint: string | undefined;
       if (this.factualMemory) {
-        const all = await this.factualMemory.getForChat(chatId);
-        if (all.length > this.factualMemoryMaxInPrompt) {
-          factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
-          factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes. Use list_facts (com page/page_size ou category) para buscar outros.`;
+        if (this.ragPipeline) {
+          const ragFacts = await this.ragPipeline.getFactsForPrompt(chatId, userContent);
+          if (ragFacts != null && ragFacts.length > 0) {
+            factsForPrompt = ragFacts;
+            factualMemoryHint = 'Fatos recuperados por relevância para sua pergunta.';
+          } else {
+            const all = await this.factualMemory.getForChat(chatId);
+            if (all.length > this.factualMemoryMaxInPrompt) {
+              factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
+              factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes. Use list_facts (com page/page_size ou category) para buscar outros.`;
+            } else {
+              factsForPrompt = all;
+            }
+          }
         } else {
-          factsForPrompt = all;
+          const all = await this.factualMemory.getForChat(chatId);
+          if (all.length > this.factualMemoryMaxInPrompt) {
+            factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
+            factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes. Use list_facts (com page/page_size ou category) para buscar outros.`;
+          } else {
+            factsForPrompt = all;
+          }
         }
       }
       const prompt = this.promptBuilder.build(chatId, recentTurns, {

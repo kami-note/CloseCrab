@@ -62,10 +62,29 @@ export class FileFactualMemoryRepository implements IFactualMemoryRepository {
       fact: entry.fact,
       category: entry.category,
       createdAt: now,
+      ...(entry.embedding != null && entry.embedding.length > 0 ? { embedding: entry.embedding } : {}),
     };
     list.push(newEntry);
     await this.writeEntries(chatId, list);
     return newEntry;
+  }
+
+  async searchByVector(chatId: string, vector: number[], limit: number): Promise<FactualMemoryEntry[]> {
+    if (!vector?.length || limit <= 0) return [];
+    const entries = await this.readEntries(chatId);
+    const withEmbedding = entries.filter((e): e is FactualMemoryEntry & { embedding: number[] } =>
+      Array.isArray(e.embedding) && e.embedding.length > 0 && e.embedding.length === vector.length
+    );
+    if (withEmbedding.length === 0) return [];
+    const normQ = Math.sqrt(vector.reduce((s, x) => s + x * x, 0)) || 1;
+    const scored = withEmbedding.map((e) => {
+      const dot = e.embedding!.reduce((s, x, i) => s + x * vector[i], 0);
+      const normE = Math.sqrt(e.embedding!.reduce((s, x) => s + x * x, 0)) || 1;
+      const score = dot / (normQ * normE);
+      return { entry: e, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, Math.max(0, limit)).map((s) => s.entry);
   }
 
   async remove(chatId: string, entryId: string): Promise<boolean> {

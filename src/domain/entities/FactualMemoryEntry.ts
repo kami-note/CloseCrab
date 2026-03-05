@@ -12,4 +12,6 @@ export interface FactualMemoryEntry {
   readonly category?: string;
   /** Timestamp (ms) de quando foi registrado. */
   readonly createdAt: number;
+  /** Vetor de embedding (opcional). Quando presente, o fato participa da busca por similaridade. */
+  readonly embedding?: number[];
 }

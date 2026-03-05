@@ -23,6 +23,16 @@ const envSchema = z
     QWEN_MODEL: z.string().optional(),
     QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
     TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
+    // RAG (memória factual com embedding)
+    EMBEDDING_ENABLED: z.string().optional(),
+    EMBEDDING_PROVIDER: z.string().optional(),
+    EMBEDDING_API_KEY: z.string().optional(),
+    EMBEDDING_MODEL: z.string().optional(),
+    EMBEDDING_DIMENSIONS: z.string().optional(),
+    EMBEDDING_TOP_K: z.string().optional(),
+    TRANSLATION_ENABLED: z.string().optional(),
+    TRANSLATION_PROVIDER: z.string().optional(),
+    GOOGLE_TRANSLATE_API_KEY: z.string().optional(),
   })
   .transform((raw) => {
     const allowedChatIds = raw.TELEGRAM_ALLOWED_CHAT_IDS?.trim()
@@ -58,6 +68,17 @@ const envSchema = z
       factualMemory: {
         dir: raw.FACTUAL_MEMORY_DIR ?? './data/factual-memory',
         maxInPrompt: Math.max(10, Math.min(500, parseInt(raw.FACTUAL_MEMORY_MAX_IN_PROMPT ?? '50', 10) || 50)),
+      },
+      rag: {
+        embeddingEnabled: /^(1|true|yes)$/i.test(raw.EMBEDDING_ENABLED ?? ''),
+        embeddingProvider: raw.EMBEDDING_PROVIDER?.trim() ?? 'openai',
+        embeddingApiKey: raw.EMBEDDING_API_KEY?.trim() || undefined,
+        embeddingModel: raw.EMBEDDING_MODEL?.trim() ?? 'text-embedding-3-small',
+        embeddingDimensions: Math.max(1, parseInt(raw.EMBEDDING_DIMENSIONS ?? '1536', 10) || 1536),
+        embeddingTopK: Math.max(1, Math.min(100, parseInt(raw.EMBEDDING_TOP_K ?? '10', 10) || 10)),
+        translationEnabled: /^(1|true|yes)$/i.test(raw.TRANSLATION_ENABLED ?? ''),
+        translationProvider: raw.TRANSLATION_PROVIDER?.trim() ?? 'google',
+        googleTranslateApiKey: raw.GOOGLE_TRANSLATE_API_KEY?.trim() || undefined,
       },
       stickers: {
         dir: raw.STICKERS_DIR,

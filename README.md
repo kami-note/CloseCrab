@@ -19,6 +19,7 @@ Bot Telegram integrado ao **Qwen CLI** (SDK `@qwen-code/sdk`) usando **Clean Arc
 ### Memória factual e compactação de contexto
 
 - **Memória factual**: a IA pode usar as ferramentas MCP `save_fact` e `list_facts` para registrar fatos por chat (preferências, dados mencionados). Esses fatos são injetados no prompt das próximas mensagens, sem depender só do histórico bruto.
+- **RAG (embedding)**: com `EMBEDDING_ENABLED=1` e `EMBEDDING_API_KEY` definida, o sistema usa busca por similaridade: a mensagem do usuário (e os fatos ao salvar) podem ser traduzidas para inglês e transformadas em vetores; no prompt entram os fatos mais relevantes para a pergunta em vez dos “últimos N”. Opcionalmente configure `TRANSLATION_ENABLED=1` e `GOOGLE_TRANSLATE_API_KEY` para traduzir PT-BR → EN antes de embedar. Sem chaves, o app continua com fallback “últimos N” e `save_fact` sem embedding.
 - **Compactação de contexto**: com `CONVERSATION_COMPRESSION_ENABLED=1`, o sistema carrega mais turnos do histórico e mantém apenas os últimos N completos; os mais antigos viram um bloco de resumo truncado (previsível, sem eliminar informação crítica).
 
 ## Pré-requisitos
@@ -68,6 +69,16 @@ npm run build && pm2 start ecosystem.config.cjs
 | `QWEN_MODEL`                | Não         | Modelo Qwen (ex.: `qwen-max`)                          |
 | `QWEN_QUERY_TIMEOUT_MS`     | Não         | Timeout da consulta em ms (padrão: 300000). 0 = sem timeout |
 | `TASKS_FILE_PATH`           | Não         | Arquivo JSON das tarefas agendadas (padrão: `./data/tasks.json`) |
+| **RAG (memória com embedding)** | | |
+| `EMBEDDING_ENABLED`        | Não         | `1`/`true`/`yes` ativa busca por similaridade (embedding + searchByVector). Sem chave = "últimos N". |
+| `EMBEDDING_PROVIDER`        | Não         | Ex.: `openai` (padrão). |
+| `EMBEDDING_API_KEY`         | Não         | Chave da API de embedding (ex.: OpenAI). Se vazia, embedding desativado. |
+| `EMBEDDING_MODEL`           | Não         | Ex.: `text-embedding-3-small` (padrão). |
+| `EMBEDDING_DIMENSIONS`      | Não         | Dimensão do vetor (ex.: 1536). Padrão: 1536. |
+| `EMBEDDING_TOP_K`           | Não         | Quantos fatos retornar na busca vetorial (padrão: 10). |
+| `TRANSLATION_ENABLED`       | Não         | `1`/`true` para traduzir PT-BR → EN antes de embedar. |
+| `TRANSLATION_PROVIDER`      | Não         | Ex.: `google` (padrão). |
+| `GOOGLE_TRANSLATE_API_KEY`  | Não         | Chave Google Cloud Translation (se provider = google). Sem chave = texto original. |
 
 Para **uso por uma pessoa** (acesso restrito, persistência de lembretes, etc.), veja [docs/USO-ESCRITORIO.md](docs/USO-ESCRITORIO.md).
 

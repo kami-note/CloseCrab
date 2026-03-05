@@ -10,6 +10,9 @@ import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRe
 import { FileConversationSessionRepository } from '../infrastructure/session/FileConversationSessionRepository.js';
 import { SimpleContextCompressor } from '../infrastructure/session/SimpleContextCompressor.js';
 import { FileFactualMemoryRepository } from '../infrastructure/memory/FileFactualMemoryRepository.js';
+import { OpenAiEmbeddingAdapter } from '../infrastructure/embedding/OpenAiEmbeddingAdapter.js';
+import { GoogleTranslateAdapter } from '../infrastructure/translation/GoogleTranslateAdapter.js';
+import { FactualMemoryRagPipeline } from '../application/services/FactualMemoryRagPipeline.js';
 import { StickerService } from '../infrastructure/stickers/StickerService.js';
 import { FileTaskIndexRepository } from '../infrastructure/tasks/FileTaskIndexRepository.js';
 import { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -61,6 +64,27 @@ export function createApp(): App {
   const subagentRegistry = getSubagentRegistry();
   const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
 
+  const translation =
+    config.rag.googleTranslateApiKey && config.rag.translationProvider === 'google'
+      ? new GoogleTranslateAdapter({ apiKey: config.rag.googleTranslateApiKey })
+      : undefined;
+  const embedding =
+    config.rag.embeddingEnabled && config.rag.embeddingApiKey && config.rag.embeddingProvider === 'openai'
+      ? new OpenAiEmbeddingAdapter({
+          apiKey: config.rag.embeddingApiKey,
+          model: config.rag.embeddingModel,
+          dimensions: config.rag.embeddingDimensions,
+        })
+      : undefined;
+  const ragPipeline =
+    embedding && factualMemory
+      ? new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
+          translationEnabled: config.rag.translationEnabled,
+          embeddingTopK: config.rag.embeddingTopK,
+        })
+      : undefined;
+  const enrichFactForSave = ragPipeline ? (fact: string, category?: string) => ragPipeline.enrichFactForSave(fact, category) : undefined;
+
   const mcpServersFactory = createMcpServersFactory({
     inbox,
     messaging,
@@ -69,6 +93,7 @@ export function createApp(): App {
     cronRunner,
     subagentRunner,
     factualMemory,
+    enrichFactForSave,
   });
 
   const validator = new MessageValidator(config.telegram.allowedChatIds);
@@ -96,6 +121,7 @@ export function createApp(): App {
     config.qwen.queryTimeoutMs,
     factualMemory,
     config.factualMemory.maxInPrompt,
+    ragPipeline,
     contextCompressor,
     compressionConfig
   );
