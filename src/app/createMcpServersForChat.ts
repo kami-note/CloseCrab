@@ -3,6 +3,7 @@ import type { IInboxRepository } from '../domain/ports/IInboxRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IMcpServersFactory, McpServersResult } from '../domain/ports/IMcpServersFactory.js';
 import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
+import type { ISubagentRunner } from '../domain/ports/ISubagentRunner.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -14,6 +15,8 @@ export interface McpServersFactoryDeps {
   stickerService: StickerService;
   taskIndex: ITaskIndexRepository;
   cronRunner: CronRunnerService;
+  /** Runner de subagentes (opcional). Se presente, spawn_subagent fica disponível para a IA. */
+  subagentRunner?: ISubagentRunner;
 }
 
 /**
@@ -22,7 +25,7 @@ export interface McpServersFactoryDeps {
  * Reutilizável para testes ou outros pontos de entrada.
  */
 export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
-  const { inbox, messaging, stickerService, taskIndex, cronRunner } = deps;
+  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner } = deps;
 
   const getForChat = (chatId: string): McpServersResult => {
     const sentViaMcpRef = { current: false };
@@ -51,6 +54,8 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
           taskIndex,
           cronRunner,
           chatId,
+          subagentRunner,
+          sendToChat,
         }),
       },
       sentViaMcpRef,

@@ -11,6 +11,8 @@ import { FileConversationSessionRepository } from '../infrastructure/session/Fil
 import { StickerService } from '../infrastructure/stickers/StickerService.js';
 import { FileTaskIndexRepository } from '../infrastructure/tasks/FileTaskIndexRepository.js';
 import { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
+import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
+import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 
@@ -52,16 +54,20 @@ export function createApp(): App {
   });
   cronRunner.reloadFromIndex();
 
+  const subagentRegistry = getSubagentRegistry();
+  const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
+
   const mcpServersFactory = createMcpServersFactory({
     inbox,
     messaging,
     stickerService,
     taskIndex,
     cronRunner,
+    subagentRunner,
   });
 
   const validator = new MessageValidator(config.telegram.allowedChatIds);
-  const promptBuilder = new ConversationPromptBuilder();
+  const promptBuilder = new ConversationPromptBuilder(subagentRegistry);
 
   const handleUserMessage = new HandleUserMessage(
     assistant,

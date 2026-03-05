@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'fs';
 import { dirname } from 'path';
 import type { IndexedTask } from '../../domain/entities/IndexedTask.js';
 import type { ITaskIndexRepository } from '../../domain/ports/ITaskIndexRepository.js';
@@ -7,9 +7,12 @@ import type { ITaskIndexRepository } from '../../domain/ports/ITaskIndexReposito
  * Persiste tarefas em um arquivo JSON. Sobrevive a reinício; use reloadFromIndex()
  * no CronRunnerService na subida para reativar crons e "at" agendados.
  */
+const PERSIST_DEBOUNCE_MS = 150;
+
 export class FileTaskIndexRepository implements ITaskIndexRepository {
   private readonly tasks = new Map<string, IndexedTask>();
   private readonly filePath: string;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(filePath: string = './data/tasks.json') {
     this.filePath = filePath;
@@ -36,12 +39,23 @@ export class FileTaskIndexRepository implements ITaskIndexRepository {
     }
   }
 
-  private persist(): void {
+  private schedulePersist(): void {
+    if (this.persistTimer != null) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.doPersist();
+    }, PERSIST_DEBOUNCE_MS);
+  }
+
+  /** Persistência atômica: escreve em .tmp e renomeia para o path final. */
+  private doPersist(): void {
     try {
       const dir = dirname(this.filePath);
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
       const list = Array.from(this.tasks.values());
-      writeFileSync(this.filePath, JSON.stringify(list, null, 0), 'utf-8');
+      const tmpPath = `${this.filePath}.tmp`;
+      writeFileSync(tmpPath, JSON.stringify(list, null, 0), 'utf-8');
+      renameSync(tmpPath, this.filePath);
     } catch (err) {
       console.error('FileTaskIndexRepository: falha ao persistir tarefas:', err);
       throw err;
@@ -50,7 +64,7 @@ export class FileTaskIndexRepository implements ITaskIndexRepository {
 
   add(task: IndexedTask): void {
     this.tasks.set(task.id, { ...task });
-    this.persist();
+    this.schedulePersist();
   }
 
   get(id: string): IndexedTask | undefined {
@@ -84,14 +98,14 @@ export class FileTaskIndexRepository implements ITaskIndexRepository {
     t.status = status;
     if (extra?.startedAt != null) t.startedAt = extra.startedAt;
     if (extra?.completedAt != null) t.completedAt = extra.completedAt;
-    this.persist();
+    this.schedulePersist();
   }
 
   cancel(id: string): boolean {
     const t = this.tasks.get(id);
     if (!t) return false;
     t.status = 'cancelled';
-    this.persist();
+    this.schedulePersist();
     return true;
   }
 

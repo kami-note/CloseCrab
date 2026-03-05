@@ -103,8 +103,18 @@ export class CronRunnerService {
     }
   }
 
-  /** Reinicia todos os agendamentos a partir do índice (útil após restart). */
+  /**
+   * Reinicia todos os agendamentos a partir do índice (útil após restart).
+   * Marca subagentes que estavam "running" como cancelled — após reinício
+   * não há processo real, são órfãos.
+   */
   reloadFromIndex(): void {
+    for (const task of this.taskIndex.listRunning()) {
+      if (task.kind === 'subagent') {
+        this.taskIndex.cancel(task.id);
+        console.warn(`Subagente órfão (reinício): ${task.id} — ${task.description}`);
+      }
+    }
     for (const task of this.taskIndex.listScheduled()) {
       if (task.kind === 'at') this.scheduleAt(task);
       else if (task.kind === 'cron') this.scheduleCron(task);

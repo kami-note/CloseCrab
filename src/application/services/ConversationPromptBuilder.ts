@@ -1,4 +1,5 @@
 import type { ConversationTurn } from '../../domain/entities/ConversationTurn.js';
+import type { SubagentRegistry } from '../../domain/entities/SubagentDefinition.js';
 
 function formatMeta(t: ConversationTurn): string {
   const parts: string[] = [];
@@ -19,9 +20,28 @@ function formatHistory(turns: ConversationTurn[]): string {
   return `Histórico recente da conversa (use como contexto; datas indicam quando foi enviada e quando foi lida):\n${lines.join('\n')}\n\n---\n\n`;
 }
 
-const INBOX_PROMPT = (chatId: string) =>
-  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens.
-Você também tem o MCP cronjob: pode agendar lembretes com schedule_cron (expressão cron, ex. "0 9 * * *" para todo dia às 9h) ou schedule_at (uma vez em data/hora ou em X minutos); use list_scheduled e list_running para ver o que está agendado ou rodando; cancel_task para cancelar; register_subagent para indexar um subagente rodando em paralelo e mark_subagent_completed quando terminar. Chat ID desta conversa: ${chatId}.`;
+function buildSubagentBlock(registry: SubagentRegistry): string {
+  const lines = Array.from(registry.entries()).map(([id, d]) => {
+    const tools = d.toolsDescription ? ` [tools: ${d.toolsDescription}]` : '';
+    return `  - ${id}: ${d.whenToUse}${tools}`;
+  });
+  return lines.length > 0 ? `\nSubagentes disponíveis (spawn_subagent com subagent_id):\n${lines.join('\n')}\n` : '';
+}
+
+const INBOX_BASE = (chatId: string) =>
+  `Responda sempre em português. Você tem mensagens novas no inbox. Use a ferramenta read_inbox com chat_id igual a "${chatId}" para ler o que o usuário enviou. Depois responda ao usuário e use a ferramenta send_message com o texto da sua resposta para enviar sua mensagem no Telegram. Se quiser enviar uma figurinha, use list_stickers (paginado; as mais usadas vêm primeiro) e depois send_sticker com o id escolhido. As figurinhas que você enviar ficam registradas no histórico (id, nome e sentimento), para você manter contexto nas próximas mensagens.`;
+
+const CRONJOB_INSTRUCTIONS = `Você também tem o MCP cronjob: pode agendar lembretes com schedule_cron (expressão cron, ex. "0 9 * * *" para todo dia às 9h) ou schedule_at (uma vez em data/hora ou em X minutos); use list_scheduled e list_running para ver o que está agendado ou rodando; cancel_task para cancelar; register_subagent para indexar um subagente rodando em paralelo e mark_subagent_completed quando terminar.`;
+
+const SUBAGENT_INSTRUCTIONS = `Use spawn_subagent com subagent_id e prompt. Use async: true para tarefas complexas ou demoradas: o subagente roda em background e escolhe o que reportar via report_to_main (evita poluir seu contexto); o resultado chega ao chat quando concluir. Sem async: executa de forma síncrona e retorna o texto completo.`;
+
+const CHAT_ID_SUFFIX = (chatId: string) => ` Chat ID desta conversa: ${chatId}.`;
+
+function buildInboxPrompt(chatId: string, subagentBlock: string): string {
+  return [INBOX_BASE(chatId), CRONJOB_INSTRUCTIONS, subagentBlock, SUBAGENT_INSTRUCTIONS, CHAT_ID_SUFFIX(chatId)].join(
+    ''
+  );
+}
 
 /**
  * Single Responsibility: montar o prompt da conversa (histórico + instruções do inbox).
@@ -35,8 +55,12 @@ export interface IConversationPromptBuilder {
  * Implementação que usa sliding window de turnos e INBOX_PROMPT.
  */
 export class ConversationPromptBuilder implements IConversationPromptBuilder {
+  constructor(private readonly subagentRegistry?: SubagentRegistry) {}
+
   build(chatId: string, recentTurns: ConversationTurn[]): string {
+    const subagentBlock = this.subagentRegistry ? buildSubagentBlock(this.subagentRegistry) : '';
+    const prompt = buildInboxPrompt(chatId, subagentBlock);
     const historyBlock = formatHistory(recentTurns);
-    return historyBlock ? `${historyBlock}${INBOX_PROMPT(chatId)}` : INBOX_PROMPT(chatId);
+    return historyBlock ? `${historyBlock}${prompt}` : prompt;
   }
 }

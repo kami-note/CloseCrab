@@ -45,6 +45,10 @@ export class QwenAssistantAdapter implements IAssistantService {
       maxSessionTurns: merged.maxSessionTurns,
     };
     if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
+    if (merged.coreTools) sdkOptions.coreTools = merged.coreTools;
+    if (merged.excludeTools) sdkOptions.excludeTools = merged.excludeTools;
+    if (merged.permissionMode) sdkOptions.permissionMode = merged.permissionMode;
+    if (merged.abortController) sdkOptions.abortController = merged.abortController;
 
     const stream = query({
       prompt,

@@ -76,8 +76,8 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     }
   );
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const stickerTools: any[] = [];
+  type SdkTool = Parameters<typeof createSdkMcpServer>[0]['tools'][number];
+  const stickerTools: SdkTool[] = [];
   if (stickerService && sendStickerToChat) {
     stickerTools.push(
       tool(

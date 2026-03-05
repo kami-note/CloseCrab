@@ -22,4 +22,12 @@ export interface QueryOptions {
   maxSessionTurns?: number;
   /** Servidores MCP (ex.: inbox para a IA ler mensagens). O adaptador repassa ao SDK. */
   mcpServers?: Record<string, unknown>;
+  /** Tools nativas do Qwen: só estas ficam disponíveis (allowlist). */
+  coreTools?: string[];
+  /** Tools nativas do Qwen a excluir. */
+  excludeTools?: string[];
+  /** Modo de permissão: default, plan, auto-edit, yolo. */
+  permissionMode?: 'default' | 'plan' | 'auto-edit' | 'yolo';
+  /** Cancela a sessão ao chamar abort(); repassado ao SDK. */
+  abortController?: AbortController;
 }

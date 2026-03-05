@@ -4,13 +4,19 @@ import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
 import type { IndexedTask } from '../../domain/entities/IndexedTask.js';
 import type { ITaskIndexRepository } from '../../domain/ports/ITaskIndexRepository.js';
+import type { ISubagentRunner } from '../../domain/ports/ISubagentRunner.js';
 import type { CronRunnerService } from '../tasks/CronRunnerService.js';
+import { getSubagentIds } from '../subagents/subagentRegistry.js';
 
 export interface CronjobMcpServerOptions {
   taskIndex: ITaskIndexRepository;
   cronRunner: CronRunnerService;
   /** Chat atual da sessão (para associar novas tarefas). */
   chatId: string;
+  /** Runner de subagentes especializados (opcional). Se presente, a ferramenta spawn_subagent fica disponível. */
+  subagentRunner?: ISubagentRunner;
+  /** Envia texto ao chat. Necessário para subagentes em background reportarem o resultado. */
+  sendToChat?: (text: string) => Promise<void>;
 }
 
 function formatTask(t: IndexedTask): string {
@@ -28,12 +34,34 @@ function formatTask(t: IndexedTask): string {
   return parts.join(' | ');
 }
 
+function formatSubagentDescription(subagentId: string, prompt: string, maxLen = 80): string {
+  const truncated = prompt.length > maxLen ? `${prompt.slice(0, maxLen)}...` : prompt;
+  return `Subagente ${subagentId}: ${truncated}`;
+}
+
+function createSubagentTask(chatId: string, description: string): { id: string; task: IndexedTask } {
+  const id = randomUUID();
+  const now = Date.now();
+  const task: IndexedTask = {
+    id,
+    kind: 'subagent',
+    status: 'running',
+    description,
+    createdAt: now,
+    startedAt: now,
+    chatId,
+  };
+  return { id, task };
+}
+
 /**
  * Cria o MCP server de cronjob. A IA pode agendar tarefas (cron ou at),
  * listar o que está agendado/rodando e cancelar tarefas.
  */
 export function createCronjobMcpServer(options: CronjobMcpServerOptions) {
-  const { taskIndex, cronRunner, chatId } = options;
+  const { taskIndex, cronRunner, chatId, subagentRunner, sendToChat } = options;
+  /** AbortControllers de subagentes em background; cancel_task chama abort() e remove. */
+  const subagentAbortControllers = new Map<string, AbortController>();
 
   const scheduleCronTool = tool(
     'schedule_cron',
@@ -170,6 +198,13 @@ export function createCronjobMcpServer(options: CronjobMcpServerOptions) {
       if (task.status === 'cancelled' || task.status === 'completed') {
         return { content: [{ type: 'text', text: `Tarefa já está ${task.status}.` }] };
       }
+      if (task.kind === 'subagent') {
+        const controller = subagentAbortControllers.get(args.task_id);
+        if (controller) {
+          controller.abort();
+          subagentAbortControllers.delete(args.task_id);
+        }
+      }
       taskIndex.cancel(args.task_id);
       cronRunner.cancelScheduled(args.task_id);
       return { content: [{ type: 'text', text: `Tarefa ${args.task_id} cancelada.` }] };
@@ -184,16 +219,7 @@ export function createCronjobMcpServer(options: CronjobMcpServerOptions) {
       chat_id: z.string().optional().describe('Chat associado (opcional)'),
     },
     async (args) => {
-      const id = randomUUID();
-      const task: IndexedTask = {
-        id,
-        kind: 'subagent',
-        status: 'running',
-        description: args.description,
-        createdAt: Date.now(),
-        startedAt: Date.now(),
-        chatId: args.chat_id ?? chatId,
-      };
+      const { id, task } = createSubagentTask(args.chat_id ?? chatId, args.description);
       taskIndex.add(task);
       return {
         content: [
@@ -226,18 +252,89 @@ export function createCronjobMcpServer(options: CronjobMcpServerOptions) {
     }
   );
 
+  const subagentIds = getSubagentIds();
+  const spawnSubagentTool = tool(
+    'spawn_subagent',
+    `Cria e executa um subagente especializado. Subagentes: ${subagentIds.join(', ')}. Use o id que melhor atende à tarefa. async: true = background (resultado via report_to_main); sem async = síncrono (retorna texto completo).`,
+    {
+      subagent_id: z.enum(subagentIds).describe('Id do subagente'),
+      prompt: z.string().describe('Tarefa ou pergunta para o subagente'),
+      async: z.boolean().optional().describe('Se true, roda em background; o subagente escolhe o que reportar via report_to_main'),
+      timeout_seconds: z.number().optional().describe('Timeout em segundos (opcional)'),
+    },
+    async (args) => {
+      if (!subagentRunner) {
+        return { content: [{ type: 'text', text: 'Subagentes não estão configurados neste ambiente.' }] };
+      }
+      const { id: taskId, task } = createSubagentTask(chatId, formatSubagentDescription(args.subagent_id, args.prompt));
+      taskIndex.add(task);
+      const timeoutMs = args.timeout_seconds != null ? args.timeout_seconds * 1000 : undefined;
+
+      if (args.async) {
+        if (!sendToChat) {
+          return { content: [{ type: 'text', text: 'Modo async requer sendToChat configurado.' }] };
+        }
+        const abortController = new AbortController();
+        subagentAbortControllers.set(taskId, abortController);
+        subagentRunner.runInBackground(args.subagent_id, args.prompt, {
+          timeoutMs,
+          abortController,
+          onComplete: async (report, error) => {
+            subagentAbortControllers.delete(taskId);
+            const current = taskIndex.get(taskId);
+            if (current?.status === 'cancelled') return;
+            if (current?.status !== 'running') return; // evita race: já completado/cancelado por outro path
+            cronRunner.markCompleted(taskId);
+            if (error) {
+              await sendToChat(`Subagente concluiu com erro: ${error}${report ? `\n\nReport parcial: ${report}` : ''}`);
+            } else if (report) {
+              await sendToChat(report);
+            }
+          },
+        });
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Subagente iniciado em background (id: ${taskId}). O resultado será enviado ao chat quando o subagente chamar report_to_main. Use list_running para acompanhar.`,
+            },
+          ],
+        };
+      }
+
+      try {
+        const result = await subagentRunner.run(args.subagent_id, args.prompt, { timeoutMs });
+        cronRunner.markCompleted(taskId);
+        if (result.error) {
+          return { content: [{ type: 'text', text: `Subagente falhou: ${result.error}` }] };
+        }
+        if (result.timedOut) {
+          return { content: [{ type: 'text', text: `Subagente (timeout): ${result.text || '(sem resposta)'}` }] };
+        }
+        return { content: [{ type: 'text', text: result.text || '(sem resposta)' }] };
+      } catch (err) {
+        cronRunner.markCompleted(taskId);
+        const msg = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: 'text', text: `Erro ao executar subagente: ${msg}` }] };
+      }
+    }
+  );
+
+  const tools = [
+    scheduleCronTool,
+    scheduleAtTool,
+    listScheduledTool,
+    listRunningTool,
+    listTasksTool,
+    cancelTaskTool,
+    registerSubagentTool,
+    markSubagentCompletedTool,
+    ...(subagentRunner ? [spawnSubagentTool] : []),
+  ] as Parameters<typeof createSdkMcpServer>[0]['tools'];
+
   return createSdkMcpServer({
     name: 'cronjob',
     version: '1.0.0',
-    tools: [
-      scheduleCronTool,
-      scheduleAtTool,
-      listScheduledTool,
-      listRunningTool,
-      listTasksTool,
-      cancelTaskTool,
-      registerSubagentTool,
-      markSubagentCompletedTool,
-    ] as Parameters<typeof createSdkMcpServer>[0]['tools'],
+    tools,
   });
 }
