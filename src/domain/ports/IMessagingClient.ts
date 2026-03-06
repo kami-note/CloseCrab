@@ -24,6 +24,11 @@ export interface IMessagingClient {
   sendImage?(chatId: string, pathOrFileId: string, caption?: string): Promise<void>;
 
   /**
+   * Envia um documento genérico (PDF, ZIP, etc).
+   */
+  sendDocument?(chatId: string, pathOrFileId: string, caption?: string): Promise<void>;
+
+  /**
    * Inicia o cliente (ex.: polling ou webhook).
    */
   start(): Promise<void>;

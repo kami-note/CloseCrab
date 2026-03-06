@@ -67,6 +67,13 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
           }
         : undefined;
 
+    const sendFileToChat =
+      typeof targetMessaging.sendDocument === 'function'
+        ? async (filePath: string, caption?: string) => {
+            await targetMessaging.sendDocument!(chatId, filePath, caption);
+          }
+        : undefined;
+
     const mcpServers: Record<string, any> = {
       inbox: createInboxMcpServer({
         inbox,
@@ -75,6 +82,7 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
         sentStickerRef,
         stickerService,
         sendStickerToChat,
+        sendFileToChat,
         factualMemory: factualMemory ? { repo: factualMemory, chatId, enrichFactForSave } : undefined,
       }),
       cronjob: createCronjobMcpServer({

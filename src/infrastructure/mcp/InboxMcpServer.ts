@@ -17,6 +17,8 @@ export interface InboxMcpServerOptions {
   stickerService?: StickerService;
   /** Envia figurinha ao chat (id da figurinha, ex: "1-5"). Só usado se stickerService for passado. */
   sendStickerToChat?: (stickerId: string) => Promise<void>;
+  /** Envia um arquivo local ao chat. */
+  sendFileToChat?: (filePath: string, caption?: string) => Promise<void>;
   /** Repositório de memória factual + chatId para a IA registrar fatos (save_fact, list_facts). */
   factualMemory?: {
     repo: IFactualMemoryRepository;
@@ -59,6 +61,7 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     sentStickerRef,
     stickerService,
     sendStickerToChat,
+    sendFileToChat,
     factualMemory,
   } = options;
 
@@ -93,6 +96,27 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
       if (sentViaMcpRef) sentViaMcpRef.current = true;
       await sendToChat(args.text);
       return { content: [{ type: 'text', text: 'Mensagem enviada.' }] };
+    }
+  );
+
+  const sendFileTool = tool(
+    'send_local_file',
+    'Envia um arquivo local do servidor (que você encontrou no histórico ou gerou) para o usuário no Telegram. Você deve passar o caminho absoluto do arquivo (file_path) e opcionalmente uma legenda (caption). Use para entregar documentos, imagens ou outros anexos que o usuário solicitou.',
+    {
+      file_path: z.string().describe('Caminho absoluto do arquivo no servidor'),
+      caption: z.string().optional().describe('Legenda opcional para o arquivo'),
+    },
+    async (args) => {
+      if (!sendFileToChat) {
+        return { content: [{ type: 'text', text: 'Erro: O envio de arquivos não está disponível neste chat.' }] };
+      }
+      try {
+        await sendFileToChat(args.file_path, args.caption);
+        if (sentViaMcpRef) sentViaMcpRef.current = true;
+        return { content: [{ type: 'text', text: `Arquivo "${args.file_path}" enviado com sucesso.` }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao enviar arquivo: ${err.message}` }] };
+      }
     }
   );
 
@@ -241,7 +265,7 @@ export function createInboxMcpServer(options: InboxMcpServerOptions) {
     );
   }
 
-  const allTools: SdkTool[] = [readInboxTool, sendMessageTool, ...memoryTools, ...stickerTools];
+  const allTools: SdkTool[] = [readInboxTool, sendMessageTool, sendFileTool, ...memoryTools, ...stickerTools];
   return createSdkMcpServer({
     name: 'inbox',
     version: '1.0.0',

@@ -80,7 +80,7 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
 
   const getChatHistoryTool = tool(
     'get_whatsapp_chat_history',
-    'Busca o histórico recente de mensagens de um chat específico do WhatsApp. Use quando uma mensagem nova for ambígua ou parecer resposta a algo anterior. Passe o ID do chat e opcionalmente o limite de mensagens (padrão 10).',
+    'Busca o histórico recente de mensagens de um chat específico do WhatsApp. Use quando uma mensagem nova for ambígua ou parecer resposta a algo anterior. Passe o ID do chat e opcionalmente o limite de mensagens (padrão 10). O retorno inclui se a mensagem tem mídia (hasMedia: true) e o id da mensagem.',
     {
       chat_id: z.string().describe('ID do chat do WhatsApp (ex: 5511...@c.us)'),
       limit: z.number().min(1).max(50).optional().describe('Número de mensagens a buscar. Padrão: 10'),
@@ -94,12 +94,29 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
             : msgs
                 .map((m) => {
                   const date = new Date(m.timestamp).toLocaleString('pt-BR');
-                  return `[${date}] ${m.fromMe ? 'EU' : 'CONTATO'}: ${m.body}`;
+                  return `[${date}] ID: ${m.id} | ${m.fromMe ? 'EU' : 'CONTATO'}: ${m.body}${m.hasMedia ? ' [CONTÉM MÍDIA]' : ''}`;
                 })
                 .join('\n');
         return { content: [{ type: 'text', text }] };
       } catch (err: any) {
         return { content: [{ type: 'text', text: `Erro ao buscar histórico: ${err.message}` }] };
+      }
+    }
+  );
+
+  const downloadMediaTool = tool(
+    'download_whatsapp_media',
+    'Baixa o arquivo (PDF, imagem, etc.) de uma mensagem específica do WhatsApp. Você deve passar o chat_id e o message_id (que você obtém no get_whatsapp_chat_history). Retorna o caminho local do arquivo baixado.',
+    {
+      chat_id: z.string().describe('ID do chat do WhatsApp'),
+      message_id: z.string().describe('ID da mensagem (id retornado no histórico)'),
+    },
+    async (args) => {
+      try {
+        const filePath = await whatsappClient.downloadMessageMedia(args.chat_id, args.message_id);
+        return { content: [{ type: 'text', text: `Arquivo baixado com sucesso em: ${filePath}` }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao baixar arquivo: ${err.message}` }] };
       }
     }
   );
@@ -147,6 +164,7 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
       sendMessageTool,
       listChatsTool,
       getChatHistoryTool,
+      downloadMediaTool,
       sendImageTool,
       sendStickerTool,
     ],

@@ -43,6 +43,12 @@ export class TelegramClientAdapter implements IMessagingClient {
     await this.bot.telegram.sendPhoto(chatId, photo, { caption });
   }
 
+  async sendDocument(chatId: string, pathOrFileId: string, caption?: string): Promise<void> {
+    const isPath = pathOrFileId.includes('/') || pathOrFileId.includes('\\') || pathOrFileId.includes('.');
+    const doc = isPath ? Input.fromLocalFile(pathOrFileId) : pathOrFileId;
+    await this.bot.telegram.sendDocument(chatId, doc, { caption });
+  }
+
   async setCommands(commands: { command: string; description: string }[]): Promise<void> {
     const maxRetries = 3;
     let attempt = 0;

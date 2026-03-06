@@ -12,6 +12,8 @@ export interface WhatsAppAdapterOptions {
   onQr?: (qrPath: string) => Promise<void>;
   /** Se verdadeiro, loga no terminal o QR Code (default: true). */
   logQrInTerminal?: boolean;
+  /** Pasta para salvar anexos recebidos. */
+  attachmentsDir?: string;
 }
 
 export type WhatsAppStatus = 'idle' | 'initializing' | 'qr_ready' | 'authenticated' | 'ready' | 'disconnected' | 'auth_failure';
@@ -28,11 +30,17 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   private lastQrTimestamp?: number;
   private handler: MessageHandler | null = null;
   private readonly logQrInTerminal: boolean;
+  private readonly attachmentsDir: string;
 
   constructor(options: WhatsAppAdapterOptions = {}) {
     super();
-    const { onQr, logQrInTerminal = true } = options;
+    const { onQr, logQrInTerminal = true, attachmentsDir } = options;
     this.logQrInTerminal = logQrInTerminal;
+    this.attachmentsDir = attachmentsDir || path.join(process.cwd(), 'data', 'attachments');
+
+    if (!fs.existsSync(this.attachmentsDir)) {
+      fs.mkdirSync(this.attachmentsDir, { recursive: true });
+    }
 
     this.client = new Client({
       authStrategy: new LocalAuth(),
@@ -49,22 +57,11 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       this.lastQr = qr;
       this.lastQrTimestamp = Date.now();
       this.status = 'qr_ready';
-      
       if (this.logQrInTerminal) {
-        console.log(`[WhatsApp] QR Code ATUALIZADO (${new Date().toLocaleTimeString()}). Aguardando escaneamento...`);
+        console.log(`[WhatsApp] QR Code ATUALIZADO (${new Date().toLocaleTimeString()}).`);
         qrcodeTerminal.generate(qr, { small: true });
       }
-
       this.emit('qr', qr);
-
-      if (onQrCallback) {
-        try {
-          const qrPath = await this.generateQrImage();
-          if (qrPath) await onQrCallback(qrPath);
-        } catch (err) {
-          console.error('[WhatsApp] Erro ao gerar/enviar imagem do QR Code:', err);
-        }
-      }
     });
 
     this.client.on('ready', () => {
@@ -72,32 +69,48 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       this.isReady = true;
       this.status = 'ready';
       this.lastQr = undefined;
-      this.lastQrTimestamp = undefined;
       this.emit('ready');
     });
 
     this.client.on('loading_screen', (percent, message) => {
-      console.log(`[WhatsApp] Carregando: ${percent}% - ${message}`);
       this.status = 'initializing';
     });
 
-    this.client.on('authenticated', () => {
-      console.log('[WhatsApp] Autenticado com sucesso.');
-      this.status = 'authenticated';
-    });
+    this.client.on('message', async (msg) => {
+      if (!this.handler) return;
 
-    this.client.on('auth_failure', (msg) => {
-      console.error('[WhatsApp] FALHA NA AUTENTICAÇÃO:', msg);
-      this.status = 'auth_failure';
-      this.emit('auth_failure', msg);
-    });
+      let extraInfo = '';
+      if (msg.hasMedia) {
+        const filePath = await this.saveMedia(msg);
+        if (filePath) {
+          extraInfo = `\n[ANEXO CAPTURADO AUTOMATICAMENTE: ${filePath}]`;
+        }
+      }
 
-    this.client.on('disconnected', (reason) => {
-      console.warn('[WhatsApp] Desconectado:', reason);
-      this.isReady = false;
-      this.status = 'disconnected';
-      this.emit('disconnected', reason);
+      const contact = await msg.getContact();
+      const incoming: IncomingMessage = {
+        chatId: msg.from,
+        text: (msg.body || '') + extraInfo,
+        userId: msg.from,
+        username: contact.pushname || msg.from,
+      };
+      await this.handler(incoming);
     });
+  }
+
+  private async saveMedia(msg: pkg.Message): Promise<string | null> {
+    try {
+      const media = await msg.downloadMedia();
+      if (!media) return null;
+      const filename = media.filename || `file-${Date.now()}.${media.mimetype.split('/')[1] || 'bin'}`;
+      const safeFilename = filename.replace(/[^a-z0-9.]/gi, '_').toLowerCase();
+      const filePath = path.join(this.attachmentsDir, `${Date.now()}-${safeFilename}`);
+      fs.writeFileSync(filePath, media.data, { encoding: 'base64' });
+      return filePath;
+    } catch (err) {
+      console.error('[WhatsApp] Erro ao salvar mídia:', err);
+      return null;
+    }
   }
 
   // --- IMessagingClient Implementation ---
@@ -108,47 +121,28 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
 
   async sendText(chatId: string, text: string): Promise<void> {
     this.ensureReady();
-    const target = this.formatChatId(chatId);
-    await this.client.sendMessage(target, text);
+    await this.client.sendMessage(this.formatChatId(chatId), text);
   }
 
   async sendTyping(chatId: string): Promise<void> {
     this.ensureReady();
-    const target = this.formatChatId(chatId);
-    const chat = await this.client.getChatById(target);
+    const chat = await this.client.getChatById(this.formatChatId(chatId));
     await chat.sendStateTyping();
   }
 
   async sendImage(chatId: string, pathOrUrl: string, caption?: string): Promise<void> {
     this.ensureReady();
-    const target = this.formatChatId(chatId);
-    
-    let media: pkg.MessageMedia;
-    if (pathOrUrl.startsWith('http')) {
-      media = await MessageMedia.fromUrl(pathOrUrl);
-    } else {
-      media = MessageMedia.fromFilePath(pathOrUrl);
-    }
-    
-    await this.client.sendMessage(target, media, { caption });
+    const media = pathOrUrl.startsWith('http') ? await MessageMedia.fromUrl(pathOrUrl) : MessageMedia.fromFilePath(pathOrUrl);
+    await this.client.sendMessage(this.formatChatId(chatId), media, { caption });
   }
 
   async sendSticker(chatId: string, pathOrUrl: string): Promise<void> {
     this.ensureReady();
-    const target = this.formatChatId(chatId);
-    
-    let media: pkg.MessageMedia;
-    if (pathOrUrl.startsWith('http')) {
-      media = await MessageMedia.fromUrl(pathOrUrl);
-    } else {
-      media = MessageMedia.fromFilePath(pathOrUrl);
-    }
-    
-    await this.client.sendMessage(target, media, { sendMediaAsSticker: true });
+    const media = pathOrUrl.startsWith('http') ? await MessageMedia.fromUrl(pathOrUrl) : MessageMedia.fromFilePath(pathOrUrl);
+    await this.client.sendMessage(this.formatChatId(chatId), media, { sendMediaAsSticker: true });
   }
 
   async start(): Promise<void> {
-    console.log('[WhatsApp] Inicializando cliente...');
     this.status = 'initializing';
     await this.client.initialize();
   }
@@ -157,7 +151,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     await this.client.destroy();
   }
 
-  // --- WhatsApp Specific Methods (for MCP and Commands) ---
+  // --- WhatsApp Specific Methods ---
 
   getStatus(): WhatsAppStatus {
     return this.status;
@@ -187,15 +181,33 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
 
   async getChatHistory(chatId: string, limit: number = 10) {
     this.ensureReady();
-    const target = this.formatChatId(chatId);
-    const chat = await this.client.getChatById(target);
+    const chat = await this.client.getChatById(this.formatChatId(chatId));
     const messages = await chat.fetchMessages({ limit });
     return messages.map(m => ({
+      id: m.id._serialized,
       from: m.from,
       body: m.body,
+      hasMedia: m.hasMedia,
       timestamp: m.timestamp * 1000,
       fromMe: m.fromMe
     }));
+  }
+
+  /** Baixa a mídia de uma mensagem específica do histórico e retorna o caminho local. */
+  async downloadMessageMedia(chatId: string, messageId: string): Promise<string> {
+    this.ensureReady();
+    // Busca a mensagem no chat
+    const chat = await this.client.getChatById(this.formatChatId(chatId));
+    const messages = await chat.fetchMessages({ limit: 50 }); // Busca nas últimas 50
+    const msg = messages.find(m => m.id._serialized === messageId);
+    
+    if (!msg) throw new Error('Mensagem não encontrada nas mensagens recentes do chat.');
+    if (!msg.hasMedia) throw new Error('Esta mensagem não possui mídia.');
+
+    const filePath = await this.saveMedia(msg);
+    if (!filePath) throw new Error('Falha ao baixar/salvar a mídia do WhatsApp.');
+    
+    return filePath;
   }
 
   getReadyStatus(): boolean {
@@ -203,13 +215,10 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   }
 
   private ensureReady() {
-    if (!this.isReady) {
-      throw new Error('WhatsApp não está pronto. Por favor, escaneie o QR Code e aguarde.');
-    }
+    if (!this.isReady) throw new Error('WhatsApp não está pronto.');
   }
 
   private formatChatId(chatId: string): string {
-    if (chatId.includes('@')) return chatId;
-    return `${chatId}@c.us`;
+    return chatId.includes('@') ? chatId : `${chatId}@c.us`;
   }
 }
