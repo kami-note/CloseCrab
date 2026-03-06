@@ -78,7 +78,23 @@ export class TelegramClientAdapter implements IMessagingClient {
       }
     });
 
-    await this.bot.launch();
+    let retryCount = 0;
+    const baseDelay = 5000; // 5 segundos
+
+    while (true) {
+      try {
+        console.log(`[Telegram] Tentando conectar (Tentativa ${retryCount + 1})...`);
+        await this.bot.launch();
+        console.log('[Telegram] Bot lançado com sucesso!');
+        break; // Sai do loop se conectar
+      } catch (err) {
+        retryCount++;
+        const delay = Math.min(baseDelay * Math.pow(1.5, retryCount), 60000); // Max 1 minuto
+        console.error(`[Telegram] Erro na conexão: ${err instanceof Error ? err.message : err}`);
+        console.log(`[Telegram] Retentando em ${Math.round(delay / 1000)}s...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
   }
 
   async stop(): Promise<void> {

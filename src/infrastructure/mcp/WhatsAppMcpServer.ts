@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
 import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
-import type { WhatsAppService } from '../whatsapp/WhatsAppService.js';
+import type { WhatsAppClientAdapter } from '../whatsapp/WhatsAppClientAdapter.js';
 
 export interface WhatsAppMcpServerOptions {
-  whatsappService: WhatsAppService;
+  whatsappClient: WhatsAppClientAdapter;
   inbox: IInboxRepository;
 }
 
@@ -12,14 +12,14 @@ export interface WhatsAppMcpServerOptions {
 const INBOX_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000; // 2 dias
 
 export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
-  const { whatsappService, inbox } = options;
+  const { whatsappClient, inbox } = options;
 
   const readInboxTool = tool(
     'read_whatsapp_inbox',
     'Lê mensagens pendentes recebidas no WhatsApp. Use esta ferramenta para ver se alguém te enviou algo no WhatsApp. Retorna o remetente, o texto da mensagem e há quanto tempo foi enviada.',
     {},
     async () => {
-      if (!whatsappService.getReadyStatus()) {
+      if (!whatsappClient.getReadyStatus()) {
         return { content: [{ type: 'text', text: 'WhatsApp ainda não está pronto/conectado.' }] };
       }
       const messages = inbox.getAndClear('whatsapp_global');
@@ -49,7 +49,7 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
     },
     async (args) => {
       try {
-        await whatsappService.sendMessage(args.to, args.text);
+        await whatsappClient.sendText(args.to, args.text);
         return { content: [{ type: 'text', text: `Mensagem enviada para ${args.to}.` }] };
       } catch (err: any) {
         return { content: [{ type: 'text', text: `Erro ao enviar mensagem: ${err.message}` }] };
@@ -63,7 +63,7 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
     {},
     async () => {
       try {
-        const chats = await whatsappService.getChats();
+        const chats = await whatsappClient.getChats();
         const text =
           chats.length === 0
             ? 'Nenhum chat encontrado.'
@@ -87,7 +87,7 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
     },
     async (args) => {
       try {
-        const msgs = await whatsappService.getChatHistory(args.chat_id, args.limit);
+        const msgs = await whatsappClient.getChatHistory(args.chat_id, args.limit);
         const text =
           msgs.length === 0
             ? 'Histórico vazio.'
@@ -104,9 +104,51 @@ export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
     }
   );
 
+  const sendImageTool = tool(
+    'send_whatsapp_image',
+    'Envia uma imagem (PNG, JPG) para um contato ou grupo do WhatsApp.',
+    {
+      to: z.string().describe('ID do chat do WhatsApp'),
+      pathOrUrl: z.string().describe('Caminho local ou URL da imagem'),
+      caption: z.string().optional().describe('Legenda opcional para a imagem'),
+    },
+    async (args) => {
+      try {
+        await whatsappClient.sendImage(args.to, args.pathOrUrl, args.caption);
+        return { content: [{ type: 'text', text: `Imagem enviada para ${args.to}.` }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao enviar imagem: ${err.message}` }] };
+      }
+    }
+  );
+
+  const sendStickerTool = tool(
+    'send_whatsapp_sticker',
+    'Envia um sticker (figurinha) para um contato ou grupo do WhatsApp.',
+    {
+      to: z.string().describe('ID do chat do WhatsApp'),
+      pathOrUrl: z.string().describe('Caminho local ou URL do sticker (.webp)'),
+    },
+    async (args) => {
+      try {
+        await whatsappClient.sendSticker(args.to, args.pathOrUrl);
+        return { content: [{ type: 'text', text: `Sticker enviado para ${args.to}.` }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao enviar sticker: ${err.message}` }] };
+      }
+    }
+  );
+
   return createSdkMcpServer({
     name: 'whatsapp',
     version: '1.0.0',
-    tools: [readInboxTool, sendMessageTool, listChatsTool, getChatHistoryTool],
+    tools: [
+      readInboxTool,
+      sendMessageTool,
+      listChatsTool,
+      getChatHistoryTool,
+      sendImageTool,
+      sendStickerTool,
+    ],
   });
 }

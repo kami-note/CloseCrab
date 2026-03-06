@@ -53,11 +53,12 @@ export class HandleUserMessage {
     private readonly compressionConfig?: ContextCompressionConfig
   ) {}
 
-  async execute(message: IncomingMessage): Promise<void> {
+  async execute(message: IncomingMessage, messagingOverride?: IMessagingClient): Promise<void> {
+    const messaging = messagingOverride || this.messaging;
     console.log(`[HandleUserMessage] Iniciando processamento para chat ${message.chatId}: "${message.text?.slice(0, 50)}..."`);
     const validation = await this.validator.validate(message);
     if (!validation.valid) {
-      await this.messaging.sendText(message.chatId, validation.errorMessage);
+      await messaging.sendText(message.chatId, validation.errorMessage);
       return;
     }
 
@@ -65,7 +66,7 @@ export class HandleUserMessage {
     const userContent = text!.trim();
 
     this.inbox.push(chatId, { text: userContent, userId, username });
-    await this.messaging.sendTyping(chatId);
+    await messaging.sendTyping(chatId);
 
     const userSentAt = Date.now();
 
@@ -120,7 +121,7 @@ export class HandleUserMessage {
         summaryBlock,
       });
 
-      const { mcpServers, sentViaMcpRef, sentStickerRef } = this.mcpServersFactory.getForChat(chatId);
+      const { mcpServers, sentViaMcpRef, sentStickerRef } = this.mcpServersFactory.getForChat(chatId, messagingOverride);
 
       let fullReply = '';
       /** Quando a stream termina com chunk de erro, guardamos a mensagem para gravar no histórico. */
@@ -131,7 +132,7 @@ export class HandleUserMessage {
           if (chunk.type === 'assistant') {
             fullReply += chunk.content;
             if (fullReply.length >= 3500 && !sentViaMcpRef.current) {
-              await this.messaging.sendText(chatId, fullReply);
+              await messaging.sendText(chatId, fullReply);
               fullReply = '';
             }
           } else if (chunk.type === 'error') {
@@ -140,12 +141,12 @@ export class HandleUserMessage {
             if (errorFromChunk.includes('53') || errorFromChunk.includes('FatalTurnLimitedError')) {
               console.error(`[DICA] A sessão principal estourou o limite de turnos (config.qwen.maxSessionTurns).`);
             }
-            await this.messaging.sendText(chatId, `Erro: ${chunk.error}`);
+            await messaging.sendText(chatId, `Erro: ${chunk.error}`);
             return;
           }
         }
         if (fullReply && !sentViaMcpRef.current) {
-          await this.messaging.sendText(chatId, fullReply);
+          await messaging.sendText(chatId, fullReply);
         }
       };
 
@@ -172,7 +173,7 @@ export class HandleUserMessage {
           : 'Erro ao consultar o assistente.';
       const errorText = `Erro: ${msg}`;
       await this.appendAssistantTurn(chatId, errorText, undefined, Date.now());
-      await this.messaging.sendText(chatId, errorText);
+      await messaging.sendText(chatId, errorText);
     }
   }
 

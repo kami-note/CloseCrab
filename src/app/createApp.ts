@@ -10,6 +10,7 @@ import { MeUidCommand } from '../interfaces/telegram/commands/MeUidCommand.js';
 import { HelpCommand } from '../interfaces/telegram/commands/HelpCommand.js';
 import { RegisterCommand } from '../interfaces/telegram/commands/RegisterCommand.js';
 import { ApproveCommand } from '../interfaces/telegram/commands/ApproveCommand.js';
+import { WhatsAppQrCommand } from '../interfaces/telegram/commands/WhatsAppQrCommand.js';
 import { QwenAssistantAdapter } from '../infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from '../infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRepository.js';
@@ -26,7 +27,7 @@ import { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js'
 import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
-import { WhatsAppService } from '../infrastructure/whatsapp/WhatsAppService.js';
+import { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
 import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IUserRepository } from '../domain/ports/IUserRepository.js';
@@ -35,7 +36,7 @@ import type { ContextCompressionConfig } from '../application/use-cases/HandleUs
 export interface App {
   messaging: IMessagingClient;
   controller: TelegramBotController;
-  whatsapp?: WhatsAppService;
+  whatsapp?: WhatsAppClientAdapter;
 }
 
 /**
@@ -46,13 +47,9 @@ export function createApp(): App {
   const { assistant, messaging, repos, services } = createInfrastructure();
 
   // 2. WhatsApp (Opcional, mas habilitado aqui para o MCP)
-  const whatsapp = new WhatsAppService({
-    inbox: repos.inbox,
+  const whatsapp = new WhatsAppClientAdapter({
     onQr: async (qrPath) => {
-      const adminId = config.telegram.allowedChatIds?.[0];
-      if (adminId && messaging.sendImage) {
-        await messaging.sendImage(adminId, qrPath, 'Escaneie este QR Code para conectar o WhatsApp ao CloseCrab.');
-      }
+      console.log(`[WhatsApp] Novo QR Code gerado. Use /wa_qr no Telegram para recebê-lo. (Path: ${qrPath})`);
     },
   });
 
@@ -67,14 +64,14 @@ export function createApp(): App {
     ...repos,
     ...services,
     messaging,
-    whatsappService: whatsapp,
+    whatsappClient: whatsapp,
     subagentRunner,
     envFilePath: '.env', // Caminho relativo à raiz do projeto
     enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
   });
 
   // 5. Comandos do Telegram
-  const commandRegistry = createTelegramCommandRegistry(repos.user, messaging);
+  const commandRegistry = createTelegramCommandRegistry(repos.user, messaging, whatsapp);
 
   // 6. Lógica de Aplicação (Use Case)
   const handleUserMessage = createHandleUserMessage({
@@ -87,6 +84,20 @@ export function createApp(): App {
   });
 
   const controller = new TelegramBotController(handleUserMessage, messaging, commandRegistry);
+
+  // 7. Handlers Multi-plataforma
+  // WhatsApp: Inbox Global + Resposta Direta da IA
+  whatsapp.onMessage(async (msg) => {
+    // 1. Inbox Global (para ferramentas de MCP como read_whatsapp_inbox)
+    repos.inbox.push('whatsapp_global', {
+      text: msg.text,
+      userId: msg.userId || msg.chatId,
+      username: msg.username || msg.userId || msg.chatId,
+    });
+
+    // 2. Resposta direta da IA
+    await handleUserMessage.execute(msg, whatsapp);
+  });
 
   // Verificação assíncrona (non-blocking)
   assistant.isAvailable().then(ok => !ok && console.warn('Aviso: Qwen CLI não detectado.')).catch(() => {});
@@ -187,7 +198,11 @@ function createHandleUserMessage(deps: {
 }
 
 /** Configura o registro de comandos do Telegram. */
-function createTelegramCommandRegistry(userRepo: IUserRepository, messaging: IMessagingClient): TelegramCommandRegistry {
+function createTelegramCommandRegistry(
+  userRepo: IUserRepository,
+  messaging: IMessagingClient,
+  whatsapp: WhatsAppClientAdapter
+): TelegramCommandRegistry {
   const registry = new TelegramCommandRegistry();
   const adminIds = config.telegram.allowedChatIds;
 
@@ -196,7 +211,7 @@ function createTelegramCommandRegistry(userRepo: IUserRepository, messaging: IMe
   registry.register(new MeUidCommand());
   registry.register(new RegisterCommand(userRepo, messaging, adminIds));
   registry.register(new ApproveCommand(userRepo, messaging, adminIds));
+  registry.register(new WhatsAppQrCommand(whatsapp, messaging, adminIds));
 
   return registry;
 }
-

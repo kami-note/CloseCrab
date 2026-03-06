@@ -9,7 +9,7 @@ import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
 import type { StickerService } from '../infrastructure/stickers/StickerService.js';
-import type { WhatsAppService } from '../infrastructure/whatsapp/WhatsAppService.js';
+import type { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
 import { createWhatsAppMcpServer } from '../infrastructure/mcp/WhatsAppMcpServer.js';
 import { createConfigMcpServer } from '../infrastructure/mcp/ConfigMcpServer.js';
 
@@ -21,8 +21,8 @@ export interface McpServersFactoryDeps {
   cronRunner: CronRunnerService;
   /** Caminho do arquivo .env para configuração via MCP. */
   envFilePath?: string;
-  /** Serviço de WhatsApp para ferramentas de MCP. Opcional. */
-  whatsappService?: WhatsAppService;
+  /** Adaptador de WhatsApp para ferramentas de MCP. Opcional. */
+  whatsappClient?: WhatsAppClientAdapter;
   /** Runner de subagentes (opcional). Se presente, spawn_subagent fica disponível para a IA. */
   subagentRunner?: ISubagentRunner;
   /** Repositório de memória factual (opcional). Se presente, save_fact e list_facts ficam disponíveis. */
@@ -47,22 +47,23 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
     stickerService,
     taskIndex,
     cronRunner,
-    whatsappService,
+    whatsappClient,
     subagentRunner,
     factualMemory,
     enrichFactForSave,
   } = deps;
 
-  const getForChat = (chatId: string): McpServersResult => {
+  const getForChat = (chatId: string, messagingOverride?: IMessagingClient): McpServersResult => {
+    const targetMessaging = messagingOverride || messaging;
     const sentViaMcpRef = { current: false };
     const sentStickerRef: { current: StickerEntry | null } = { current: null };
-    const sendToChat = (text: string) => messaging.sendText(chatId, text);
+    const sendToChat = (text: string) => targetMessaging.sendText(chatId, text);
     const sendStickerToChat =
-      typeof messaging.sendSticker === 'function'
+      typeof targetMessaging.sendSticker === 'function'
         ? async (stickerId: string) => {
             const path = await stickerService.getStickerPath(stickerId);
             if (!path) throw new Error('Figurinha não encontrada.');
-            await messaging.sendSticker!(chatId, path);
+            await targetMessaging.sendSticker!(chatId, path);
           }
         : undefined;
 
@@ -89,9 +90,9 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
       mcpServers.config = createConfigMcpServer({ envFilePath });
     }*/
 
-    if (whatsappService) {
+    if (whatsappClient) {
       mcpServers.whatsapp = createWhatsAppMcpServer({
-        whatsappService,
+        whatsappClient,
         inbox,
       });
     }

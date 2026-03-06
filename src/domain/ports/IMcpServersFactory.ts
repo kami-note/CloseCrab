@@ -1,3 +1,4 @@
+import type { IMessagingClient } from './IMessagingClient.js';
 import type { StickerEntry } from '../entities/StickerEntry.js';
 
 /**
@@ -18,5 +19,5 @@ export interface McpServersResult {
  * Segrega a criação de MCP (inbox, cronjob, etc.) do caso de uso (DIP + ISP).
  */
 export interface IMcpServersFactory {
-  getForChat(chatId: string): McpServersResult;
+  getForChat(chatId: string, messagingOverride?: IMessagingClient): McpServersResult;
 }
