@@ -40,8 +40,9 @@ export class WhatsAppQrCommand implements TelegramCommand {
 
     try {
       const qrPath = await this.whatsapp.generateQrImage();
+      const lastTs = this.whatsapp.getLastQrTimestamp();
       
-      if (!qrPath) {
+      if (!qrPath || !lastTs) {
         if (status === 'idle') {
           await ctx.reply('❌ O serviço de WhatsApp ainda não foi iniciado. Tente novamente em instantes.');
         } else {
@@ -50,10 +51,16 @@ export class WhatsAppQrCommand implements TelegramCommand {
         return;
       }
 
+      const secondsAgo = Math.floor((Date.now() - lastTs) / 1000);
+      let freshness = `(Gerado há ${secondsAgo}s)`;
+      if (secondsAgo > 40) {
+        freshness = `(⚠️ Antigo: gerado há ${secondsAgo}s. Pode expirar logo!)`;
+      }
+
       if (this.messaging.sendImage) {
-        await this.messaging.sendImage(chatId, qrPath, 'Escaneie este QR Code para conectar o WhatsApp.');
+        await this.messaging.sendImage(chatId, qrPath, `Escaneie este QR Code para conectar o WhatsApp. ${freshness}`);
       } else {
-        await ctx.reply('Erro: O cliente de mensagens não suporta o envio de imagens.');
+        await ctx.reply(`Erro: O cliente de mensagens não suporta o envio de imagens. ${freshness}`);
       }
     } catch (err) {
       console.error('[WhatsAppQrCommand] Erro ao gerar/enviar QR Code:', err);

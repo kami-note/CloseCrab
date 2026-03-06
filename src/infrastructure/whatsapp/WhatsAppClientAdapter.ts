@@ -25,6 +25,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   private isReady = false;
   private status: WhatsAppStatus = 'idle';
   private lastQr?: string;
+  private lastQrTimestamp?: number;
   private handler: MessageHandler | null = null;
   private readonly logQrInTerminal: boolean;
 
@@ -37,7 +38,6 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       authStrategy: new LocalAuth(),
       puppeteer: {
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-extensions'],
-        // executablePath: process.env.CHROME_PATH,
       },
     });
 
@@ -47,9 +47,11 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   private setupEventListeners(onQrCallback?: (qrPath: string) => Promise<void>) {
     this.client.on('qr', async (qr) => {
       this.lastQr = qr;
+      this.lastQrTimestamp = Date.now();
       this.status = 'qr_ready';
+      
       if (this.logQrInTerminal) {
-        console.log('[WhatsApp] QR Code recebido. Aguardando escaneamento...');
+        console.log(`[WhatsApp] QR Code ATUALIZADO (${new Date().toLocaleTimeString()}). Aguardando escaneamento...`);
         qrcodeTerminal.generate(qr, { small: true });
       }
 
@@ -70,6 +72,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       this.isReady = true;
       this.status = 'ready';
       this.lastQr = undefined;
+      this.lastQrTimestamp = undefined;
       this.emit('ready');
     });
 
@@ -94,10 +97,6 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       this.isReady = false;
       this.status = 'disconnected';
       this.emit('disconnected', reason);
-    });
-    
-    this.client.on('change_state', (state) => {
-      console.log('[WhatsApp] Mudança de estado:', state);
     });
   }
 
@@ -164,9 +163,13 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     return this.status;
   }
 
+  getLastQrTimestamp(): number | undefined {
+    return this.lastQrTimestamp;
+  }
+
   async generateQrImage(): Promise<string | null> {
     if (!this.lastQr || this.isReady) return null;
-    const qrPath = path.join(os.tmpdir(), `whatsapp-qr-${Date.now()}.png`);
+    const qrPath = path.join(os.tmpdir(), `whatsapp-qr-${this.lastQrTimestamp}.png`);
     await QRCode.toFile(qrPath, this.lastQr);
     return qrPath;
   }
