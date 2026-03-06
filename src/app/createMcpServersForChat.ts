@@ -5,6 +5,7 @@ import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IMcpServersFactory, McpServersResult } from '../domain/ports/IMcpServersFactory.js';
 import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
 import type { ISubagentRunner } from '../domain/ports/ISubagentRunner.js';
+import type { IConversationSessionRepository } from '../domain/ports/IConversationSessionRepository.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -15,6 +16,7 @@ import { createConfigMcpServer } from '../infrastructure/mcp/ConfigMcpServer.js'
 
 export interface McpServersFactoryDeps {
   inbox: IInboxRepository;
+  session: IConversationSessionRepository;
   messaging: IMessagingClient;
   stickerService: StickerService;
   taskIndex: ITaskIndexRepository;
@@ -43,6 +45,7 @@ export interface McpServersFactoryDeps {
 export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
   const {
     inbox,
+    session,
     messaging,
     stickerService,
     taskIndex,
@@ -57,13 +60,30 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
     const targetMessaging = messagingOverride || messaging;
     const sentViaMcpRef = { current: false };
     const sentStickerRef: { current: StickerEntry | null } = { current: null };
-    const sendToChat = (text: string) => targetMessaging.sendText(chatId, text);
+
+    const sendToChat = async (text: string) => {
+      await targetMessaging.sendText(chatId, text);
+      await session.append(chatId, {
+        role: 'assistant',
+        content: text,
+        sentAt: Date.now(),
+      });
+    };
+
     const sendStickerToChat =
       typeof targetMessaging.sendSticker === 'function'
         ? async (stickerId: string) => {
             const path = await stickerService.getStickerPath(stickerId);
             if (!path) throw new Error('Figurinha não encontrada.');
             await targetMessaging.sendSticker!(chatId, path);
+            const entry = await stickerService.getStickerEntry(stickerId);
+            const s = entry ?? { id: stickerId, name: stickerId, sentiment: '' };
+            const stickerNote = `[Figurinha enviada: ${s.id} — "${s.name}" (${s.sentiment})]`;
+            await session.append(chatId, {
+              role: 'assistant',
+              content: stickerNote,
+              sentAt: Date.now(),
+            });
           }
         : undefined;
 
@@ -71,6 +91,13 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
       typeof targetMessaging.sendDocument === 'function'
         ? async (filePath: string, caption?: string) => {
             await targetMessaging.sendDocument!(chatId, filePath, caption);
+            // Opcional: registrar envio de arquivo no histórico?
+            const note = `[Arquivo enviado: ${filePath}${caption ? ` — "${caption}"` : ''}]`;
+            await session.append(chatId, {
+              role: 'assistant',
+              content: note,
+              sentAt: Date.now(),
+            });
           }
         : undefined;
 
@@ -114,3 +141,4 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
 
   return { getForChat };
 }
+

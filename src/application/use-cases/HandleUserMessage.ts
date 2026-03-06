@@ -69,6 +69,8 @@ export class HandleUserMessage {
     await messaging.sendTyping(chatId);
 
     const userSentAt = Date.now();
+    // Grava o turno do usuário imediatamente para manter a ordem cronológica e coerência
+    await this.appendUserTurn(chatId, userContent, userSentAt);
 
     try {
       await this.session.markLastAssistantReadAt(chatId, userSentAt);
@@ -160,12 +162,13 @@ export class HandleUserMessage {
       }
 
       const assistantSentAt = Date.now();
-      await this.appendUserTurn(chatId, userContent, userSentAt);
       const assistantContent = errorFromChunk != null ? `Erro: ${errorFromChunk}` : fullReply;
-      await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
+      // Só grava turno aqui se NÃO enviou nada via MCP (o sendToChat já grava se usou ferramenta)
+      if (!sentViaMcpRef.current && assistantContent) {
+        await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
+      }
     } catch (err) {
       const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
-      await this.appendUserTurn(chatId, userContent, userSentAt);
       const msg = isTimeout
         ? 'A consulta demorou muito e foi cancelada. Tente de novo.'
         : err instanceof Error

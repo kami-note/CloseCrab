@@ -152,7 +152,14 @@ function createInfrastructure() {
   const cronRunner = new CronRunnerService(repos.taskIndex, async (task, payload) => {
     const chatId = payload?.chatId as string | undefined;
     const text = (payload?.text as string) ?? task.description;
-    if (chatId && text) await messaging.sendText(chatId, text);
+    if (chatId && text) {
+      await messaging.sendText(chatId, text);
+      await repos.session.append(chatId, {
+        role: 'assistant',
+        content: text,
+        sentAt: Date.now(),
+      });
+    }
   });
   cronRunner.reloadFromIndex();
 

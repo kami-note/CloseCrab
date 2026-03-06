@@ -9,8 +9,8 @@ async function main(): Promise<void> {
   const app = createApp();
 
   // 1. Configura Handlers Globais de Mensagens
-  app.messaging.onMessage((msg) => {
-    app.controller.handle(msg).catch(err => {
+  app.messaging.onMessage(async (msg) => {
+    await app.controller.handle(msg).catch(err => {
       console.error('[Main] Erro ao processar mensagem do Telegram:', err);
     });
   });
