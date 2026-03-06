@@ -37,6 +37,12 @@ export class TelegramClientAdapter implements IMessagingClient {
     await this.bot.telegram.sendSticker(chatId, sticker);
   }
 
+  async sendImage(chatId: string, pathOrFileId: string, caption?: string): Promise<void> {
+    const isPath = pathOrFileId.includes('/') || pathOrFileId.includes('\\') || pathOrFileId.endsWith('.png') || pathOrFileId.endsWith('.jpg');
+    const photo = isPath ? Input.fromLocalFile(pathOrFileId) : pathOrFileId;
+    await this.bot.telegram.sendPhoto(chatId, photo, { caption });
+  }
+
   async start(): Promise<void> {
     this.bot.command('meuid', (ctx) =>
       ctx.reply(

@@ -54,6 +54,7 @@ export class HandleUserMessage {
   ) {}
 
   async execute(message: IncomingMessage): Promise<void> {
+    console.log(`[HandleUserMessage] Iniciando processamento para chat ${message.chatId}: "${message.text?.slice(0, 50)}..."`);
     const validation = this.validator.validate(message);
     if (!validation.valid) {
       await this.messaging.sendText(message.chatId, validation.errorMessage);
@@ -135,6 +136,10 @@ export class HandleUserMessage {
             }
           } else if (chunk.type === 'error') {
             errorFromChunk = chunk.error;
+            console.error(`[HandleUserMessage] Erro do assistente (chat ${chatId}):`, errorFromChunk);
+            if (errorFromChunk.includes('53') || errorFromChunk.includes('FatalTurnLimitedError')) {
+              console.error(`[DICA] A sessão principal estourou o limite de turnos (config.qwen.maxSessionTurns).`);
+            }
             await this.messaging.sendText(chatId, `Erro: ${chunk.error}`);
             return;
           }

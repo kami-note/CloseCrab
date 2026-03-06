@@ -1,0 +1,112 @@
+import { z } from 'zod';
+import { tool, createSdkMcpServer } from '@qwen-code/sdk';
+import type { IInboxRepository } from '../../domain/ports/IInboxRepository.js';
+import type { WhatsAppService } from '../whatsapp/WhatsAppService.js';
+
+export interface WhatsAppMcpServerOptions {
+  whatsappService: WhatsAppService;
+  inbox: IInboxRepository;
+}
+
+/** Mensagens mais antigas que isso são desconsideradas no read_whatsapp_inbox. */
+const INBOX_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000; // 2 dias
+
+export function createWhatsAppMcpServer(options: WhatsAppMcpServerOptions) {
+  const { whatsappService, inbox } = options;
+
+  const readInboxTool = tool(
+    'read_whatsapp_inbox',
+    'Lê mensagens pendentes recebidas no WhatsApp. Use esta ferramenta para ver se alguém te enviou algo no WhatsApp. Retorna o remetente, o texto da mensagem e há quanto tempo foi enviada.',
+    {},
+    async () => {
+      if (!whatsappService.getReadyStatus()) {
+        return { content: [{ type: 'text', text: 'WhatsApp ainda não está pronto/conectado.' }] };
+      }
+      const messages = inbox.getAndClear('whatsapp_global');
+      const now = Date.now();
+      const text =
+        messages.length === 0
+          ? 'Nenhuma mensagem nova no inbox do WhatsApp.'
+          : messages
+              .map((m, i) => {
+                const date = new Date(m.timestamp);
+                const dataStr = date.toLocaleString('pt-BR');
+                const diff = now - m.timestamp;
+                const min = Math.floor(diff / 60000);
+                return `[${i + 1}] De: ${m.username || m.userId} (${dataStr} - há ${min} min): ${m.text}`;
+              })
+              .join('\n');
+      return { content: [{ type: 'text', text }] };
+    }
+  );
+
+  const sendMessageTool = tool(
+    'send_whatsapp_message',
+    'Envia uma mensagem de texto para um número ou ID do WhatsApp. Passe o número no formato internacional sem o sinal de + (ex.: 5511999998888) ou o ID completo (ex.: 5511999998888@c.us).',
+    {
+      to: z.string().describe('Número (ex: 5511...) ou ID do chat do WhatsApp'),
+      text: z.string().describe('Mensagem a enviar'),
+    },
+    async (args) => {
+      try {
+        await whatsappService.sendMessage(args.to, args.text);
+        return { content: [{ type: 'text', text: `Mensagem enviada para ${args.to}.` }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao enviar mensagem: ${err.message}` }] };
+      }
+    }
+  );
+
+  const listChatsTool = tool(
+    'list_whatsapp_chats',
+    'Lista os chats recentes do WhatsApp. Útil para descobrir o ID de um grupo ou contato para usar em outras ferramentas.',
+    {},
+    async () => {
+      try {
+        const chats = await whatsappService.getChats();
+        const text =
+          chats.length === 0
+            ? 'Nenhum chat encontrado.'
+            : chats
+                .slice(0, 20)
+                .map((c) => `- [${c.isGroup ? 'GRUPO' : 'CONTATO'}] ${c.name} (ID: ${c.id}) ${c.unreadCount > 0 ? `[${c.unreadCount} não lidas]` : ''}`)
+                .join('\n');
+        return { content: [{ type: 'text', text }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao listar chats: ${err.message}` }] };
+      }
+    }
+  );
+
+  const getChatHistoryTool = tool(
+    'get_whatsapp_chat_history',
+    'Busca o histórico recente de mensagens de um chat específico do WhatsApp. Use quando uma mensagem nova for ambígua ou parecer resposta a algo anterior. Passe o ID do chat e opcionalmente o limite de mensagens (padrão 10).',
+    {
+      chat_id: z.string().describe('ID do chat do WhatsApp (ex: 5511...@c.us)'),
+      limit: z.number().min(1).max(50).optional().describe('Número de mensagens a buscar. Padrão: 10'),
+    },
+    async (args) => {
+      try {
+        const msgs = await whatsappService.getChatHistory(args.chat_id, args.limit);
+        const text =
+          msgs.length === 0
+            ? 'Histórico vazio.'
+            : msgs
+                .map((m) => {
+                  const date = new Date(m.timestamp).toLocaleString('pt-BR');
+                  return `[${date}] ${m.fromMe ? 'EU' : 'CONTATO'}: ${m.body}`;
+                })
+                .join('\n');
+        return { content: [{ type: 'text', text }] };
+      } catch (err: any) {
+        return { content: [{ type: 'text', text: `Erro ao buscar histórico: ${err.message}` }] };
+      }
+    }
+  );
+
+  return createSdkMcpServer({
+    name: 'whatsapp',
+    version: '1.0.0',
+    tools: [readInboxTool, sendMessageTool, listChatsTool, getChatHistoryTool],
+  });
+}

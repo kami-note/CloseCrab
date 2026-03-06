@@ -19,12 +19,14 @@ import { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js'
 import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
+import { WhatsAppService } from '../infrastructure/whatsapp/WhatsAppService.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
 
 export interface App {
   messaging: IMessagingClient;
   controller: TelegramBotController;
+  whatsapp?: WhatsAppService;
 }
 
 /**
@@ -34,10 +36,21 @@ export function createApp(): App {
   // 1. Infraestrutura e Repositórios
   const { assistant, messaging, repos, services } = createInfrastructure();
 
-  // 2. Inteligência e RAG (Opcional)
+  // 2. WhatsApp (Opcional, mas habilitado aqui para o MCP)
+  const whatsapp = new WhatsAppService({
+    inbox: repos.inbox,
+    onQr: async (qrPath) => {
+      const adminId = config.telegram.allowedChatIds[0];
+      if (adminId && messaging.sendImage) {
+        await messaging.sendImage(adminId, qrPath, 'Escaneie este QR Code para conectar o WhatsApp ao CloseCrab.');
+      }
+    },
+  });
+
+  // 3. Inteligência e RAG (Opcional)
   const rag = createRagStack(repos.factualMemory);
 
-  // 3. MCP e Subagentes
+  // 4. MCP e Subagentes
   const subagentRegistry = getSubagentRegistry();
   const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
   
@@ -45,11 +58,13 @@ export function createApp(): App {
     ...repos,
     ...services,
     messaging,
+    whatsappService: whatsapp,
     subagentRunner,
+    envFilePath: '.env', // Caminho relativo à raiz do projeto
     enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
   });
 
-  // 4. Lógica de Aplicação (Use Case)
+  // 5. Lógica de Aplicação (Use Case)
   const handleUserMessage = createHandleUserMessage({
     assistant,
     messaging,
@@ -64,7 +79,7 @@ export function createApp(): App {
   // Verificação assíncrona (non-blocking)
   assistant.isAvailable().then(ok => !ok && console.warn('Aviso: Qwen CLI não detectado.')).catch(() => {});
 
-  return { messaging, controller };
+  return { messaging, controller, whatsapp };
 }
 
 /** Agrupa a criação de adaptadores e repositórios persistentes. */

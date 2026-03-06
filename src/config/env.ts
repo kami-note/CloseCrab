@@ -87,7 +87,7 @@ const envSchema = z
       qwen: {
         cwd: raw.QWEN_CWD ?? process.cwd(),
         model: raw.QWEN_MODEL ?? undefined,
-        maxSessionTurns: 20,
+        maxSessionTurns: 50,
         queryTimeoutMs,
       },
       tasks: {

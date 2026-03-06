@@ -9,6 +9,9 @@ import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
 import type { StickerService } from '../infrastructure/stickers/StickerService.js';
+import type { WhatsAppService } from '../infrastructure/whatsapp/WhatsAppService.js';
+import { createWhatsAppMcpServer } from '../infrastructure/mcp/WhatsAppMcpServer.js';
+import { createConfigMcpServer } from '../infrastructure/mcp/ConfigMcpServer.js';
 
 export interface McpServersFactoryDeps {
   inbox: IInboxRepository;
@@ -16,6 +19,10 @@ export interface McpServersFactoryDeps {
   stickerService: StickerService;
   taskIndex: ITaskIndexRepository;
   cronRunner: CronRunnerService;
+  /** Caminho do arquivo .env para configuração via MCP. */
+  envFilePath?: string;
+  /** Serviço de WhatsApp para ferramentas de MCP. Opcional. */
+  whatsappService?: WhatsAppService;
   /** Runner de subagentes (opcional). Se presente, spawn_subagent fica disponível para a IA. */
   subagentRunner?: ISubagentRunner;
   /** Repositório de memória factual (opcional). Se presente, save_fact e list_facts ficam disponíveis. */
@@ -34,8 +41,17 @@ export interface McpServersFactoryDeps {
  * Reutilizável para testes ou outros pontos de entrada.
  */
 export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServersFactory {
-  const { inbox, messaging, stickerService, taskIndex, cronRunner, subagentRunner, factualMemory, enrichFactForSave } =
-    deps;
+  const {
+    inbox,
+    messaging,
+    stickerService,
+    taskIndex,
+    cronRunner,
+    whatsappService,
+    subagentRunner,
+    factualMemory,
+    enrichFactForSave,
+  } = deps;
 
   const getForChat = (chatId: string): McpServersResult => {
     const sentViaMcpRef = { current: false };
@@ -50,27 +66,38 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
           }
         : undefined;
 
+    const mcpServers: Record<string, any> = {
+      inbox: createInboxMcpServer({
+        inbox,
+        sendToChat,
+        sentViaMcpRef,
+        sentStickerRef,
+        stickerService,
+        sendStickerToChat,
+        factualMemory: factualMemory ? { repo: factualMemory, chatId, enrichFactForSave } : undefined,
+      }),
+      cronjob: createCronjobMcpServer({
+        taskIndex,
+        cronRunner,
+        chatId,
+        subagentRunner,
+        sendToChat,
+      }),
+    };
+
+    if (envFilePath) {
+      mcpServers.config = createConfigMcpServer({ envFilePath });
+    }
+
+    if (whatsappService) {
+      mcpServers.whatsapp = createWhatsAppMcpServer({
+        whatsappService,
+        inbox,
+      });
+    }
+
     return {
-      mcpServers: {
-        inbox: createInboxMcpServer({
-          inbox,
-          sendToChat,
-          sentViaMcpRef,
-          sentStickerRef,
-          stickerService,
-          sendStickerToChat,
-          factualMemory: factualMemory
-            ? { repo: factualMemory, chatId, enrichFactForSave }
-            : undefined,
-        }),
-        cronjob: createCronjobMcpServer({
-          taskIndex,
-          cronRunner,
-          chatId,
-          subagentRunner,
-          sendToChat,
-        }),
-      },
+      mcpServers,
       sentViaMcpRef,
       sentStickerRef,
     };

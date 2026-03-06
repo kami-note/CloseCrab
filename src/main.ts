@@ -7,8 +7,15 @@ import { createApp } from './app/createApp.js';
 async function main(): Promise<void> {
   const app = createApp();
   app.messaging.onMessage((msg) => app.controller.handle(msg));
+  // Primeiro garantimos o bot do Telegram no ar
   await app.messaging.start();
-  console.log('Bot Telegram (CloseCrab) em execução. Mensagens vão para o inbox da IA; ela lê via MCP e responde.');
+
+  // Iniciamos o WhatsApp em segundo plano para não travar o início
+  if (app.whatsapp) {
+    app.whatsapp.start().catch((err) => {
+      console.error('Erro ao iniciar WhatsApp em background:', err);
+    });
+  }
 }
 
 main().catch((err) => {

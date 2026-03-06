@@ -19,6 +19,11 @@ export interface IMessagingClient {
   sendSticker?(chatId: string, pathOrFileId: string): Promise<void>;
 
   /**
+   * Envia uma imagem ao chat (ex: PNG, JPG).
+   */
+  sendImage?(chatId: string, pathOrFileId: string, caption?: string): Promise<void>;
+
+  /**
    * Inicia o cliente (ex.: polling ou webhook).
    */
   start(): Promise<void>;
