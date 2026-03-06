@@ -89,7 +89,7 @@ export class CronRunnerService {
       success = true;
     } catch (e) {
       console.error('CronRunnerService executor failed:', task.id, e);
-      throw e;
+      // Não relançar: runTask é chamado por setTimeout/cron sem await; rethrow causaria unhandled rejection e crash.
     } finally {
       const after = this.taskIndex.get(task.id);
       if (!after || after.status === 'cancelled') return;
@@ -98,6 +98,13 @@ export class CronRunnerService {
           this.taskIndex.updateStatus(task.id, 'scheduled');
         } else {
           this.taskIndex.updateStatus(task.id, 'completed', { completedAt: Date.now() });
+        }
+      } else {
+        // Falha: cron volta a scheduled (retry no próximo tick); at fica cancelled (one-shot falhou).
+        if (task.kind === 'cron') {
+          this.taskIndex.updateStatus(task.id, 'scheduled');
+        } else {
+          this.taskIndex.updateStatus(task.id, 'cancelled');
         }
       }
     }

@@ -22,86 +22,116 @@ import { createMcpServersFactory } from './createMcpServersForChat.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
 
-/**
- * Resultado do Composition Root: aplicação montada e pronta para iniciar.
- * Pattern: Factory + Composition Root — única responsabilidade de montar as dependências.
- */
 export interface App {
-  /** Cliente de mensagens (Telegram); registrar handlers e chamar start(). */
   messaging: IMessagingClient;
-  /** Controller que processa mensagens recebidas. */
   controller: TelegramBotController;
 }
 
 /**
- * Monta a aplicação (Composition Root): resolve todas as dependências
- * e retorna o controller e o cliente de mensagens.
- * O ponto de entrada (main) só chama createApp(), registra o handler e inicia.
+ * Composition Root: Ponto central de montagem de dependências.
  */
 export function createApp(): App {
+  // 1. Infraestrutura e Repositórios
+  const { assistant, messaging, repos, services } = createInfrastructure();
+
+  // 2. Inteligência e RAG (Opcional)
+  const rag = createRagStack(repos.factualMemory);
+
+  // 3. MCP e Subagentes
+  const subagentRegistry = getSubagentRegistry();
+  const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
+  
+  const mcpServersFactory = createMcpServersFactory({
+    ...repos,
+    ...services,
+    messaging,
+    subagentRunner,
+    enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
+  });
+
+  // 4. Lógica de Aplicação (Use Case)
+  const handleUserMessage = createHandleUserMessage({
+    assistant,
+    messaging,
+    repos,
+    mcpServersFactory,
+    subagentRegistry,
+    ragPipeline: rag?.pipeline,
+  });
+
+  const controller = new TelegramBotController(handleUserMessage);
+
+  // Verificação assíncrona (non-blocking)
+  assistant.isAvailable().then(ok => !ok && console.warn('Aviso: Qwen CLI não detectado.')).catch(() => {});
+
+  return { messaging, controller };
+}
+
+/** Agrupa a criação de adaptadores e repositórios persistentes. */
+function createInfrastructure() {
   const assistant = new QwenAssistantAdapter({
     cwd: config.qwen.cwd,
     model: config.qwen.model,
     maxSessionTurns: config.qwen.maxSessionTurns,
   });
 
-  const inbox = new InMemoryInboxRepository();
-  const session = new FileConversationSessionRepository(config.conversation.sessionsDir);
-  const factualMemory = new FileFactualMemoryRepository(config.factualMemory.dir);
-  const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
-  const taskIndex = new FileTaskIndexRepository(config.tasks.filePath);
-
   const bot = new Telegraf(config.telegram.getBotToken());
   const messaging = new TelegramClientAdapter(bot);
 
-  const cronRunner = new CronRunnerService(taskIndex, async (task, payload) => {
+  const repos = {
+    inbox: new InMemoryInboxRepository(),
+    session: new FileConversationSessionRepository(config.conversation.sessionsDir),
+    factualMemory: new FileFactualMemoryRepository(config.factualMemory.dir),
+    taskIndex: new FileTaskIndexRepository(config.tasks.filePath),
+  };
+
+  const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
+  
+  const cronRunner = new CronRunnerService(repos.taskIndex, async (task, payload) => {
     const chatId = payload?.chatId as string | undefined;
     const text = (payload?.text as string) ?? task.description;
     if (chatId && text) await messaging.sendText(chatId, text);
   });
   cronRunner.reloadFromIndex();
 
-  const subagentRegistry = getSubagentRegistry();
-  const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
+  return { assistant, messaging, repos, services: { stickerService, cronRunner } };
+}
 
-  const translation =
-    config.rag.googleTranslateApiKey && config.rag.translationProvider === 'google'
-      ? new GoogleTranslateAdapter({ apiKey: config.rag.googleTranslateApiKey })
-      : undefined;
-  const embedding =
-    config.rag.embeddingEnabled && config.rag.embeddingApiKey && config.rag.embeddingProvider === 'openai'
-      ? new OpenAiEmbeddingAdapter({
-          apiKey: config.rag.embeddingApiKey,
-          model: config.rag.embeddingModel,
-          dimensions: config.rag.embeddingDimensions,
-        })
-      : undefined;
-  const ragPipeline =
-    embedding && factualMemory
-      ? new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
-          translationEnabled: config.rag.translationEnabled,
-          embeddingTopK: config.rag.embeddingTopK,
-        })
-      : undefined;
-  const enrichFactForSave = ragPipeline ? (fact: string, category?: string) => ragPipeline.enrichFactForSave(fact, category) : undefined;
+/** Monta a stack de RAG (Embedding + Tradução) se habilitado. */
+function createRagStack(factualMemory: FileFactualMemoryRepository) {
+  if (!config.rag.embeddingEnabled || !config.rag.embeddingApiKey) return null;
 
-  const mcpServersFactory = createMcpServersFactory({
-    inbox,
-    messaging,
-    stickerService,
-    taskIndex,
-    cronRunner,
-    subagentRunner,
-    factualMemory,
-    enrichFactForSave,
+  const translation = config.rag.googleTranslateApiKey && config.rag.translationProvider === 'google'
+    ? new GoogleTranslateAdapter({ apiKey: config.rag.googleTranslateApiKey })
+    : undefined;
+
+  const embedding = new OpenAiEmbeddingAdapter({
+    apiKey: config.rag.embeddingApiKey!,
+    model: config.rag.embeddingModel,
+    dimensions: config.rag.embeddingDimensions,
   });
 
-  const validator = new MessageValidator(config.telegram.allowedChatIds);
-  const promptBuilder = new ConversationPromptBuilder(subagentRegistry);
+  const pipeline = new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
+    translationEnabled: config.rag.translationEnabled,
+    embeddingTopK: config.rag.embeddingTopK,
+  });
 
-  const contextCompressor = config.conversation.compressionEnabled
-    ? new SimpleContextCompressor()
-    : undefined;
+  return { pipeline };
+}
+
+/** Helper para configurar o use case principal. */
+function createHandleUserMessage(deps: {
+  assistant: QwenAssistantAdapter;
+  messaging: IMessagingClient;
+  repos: ReturnType<typeof createInfrastructure>['repos'];
+  mcpServersFactory: any;
+  subagentRegistry: any;
+  ragPipeline?: FactualMemoryRagPipeline;
+}) {
+  const validator = new MessageValidator(config.telegram.allowedChatIds);
+  const promptBuilder = new ConversationPromptBuilder(deps.subagentRegistry);
+  const contextCompressor = config.conversation.compressionEnabled ? new SimpleContextCompressor() : undefined;
+  
   const compressionConfig: ContextCompressionConfig | undefined = config.conversation.compressionEnabled
     ? {
         keepLastFull: config.conversation.compressionKeepLastFull,
@@ -109,33 +139,21 @@ export function createApp(): App {
       }
     : undefined;
 
-  const handleUserMessage = new HandleUserMessage(
-    assistant,
-    messaging,
-    inbox,
-    session,
-    mcpServersFactory,
+  return new HandleUserMessage(
+    deps.assistant,
+    deps.messaging,
+    deps.repos.inbox,
+    deps.repos.session,
+    deps.mcpServersFactory,
     validator,
     promptBuilder,
     config.conversation.windowSize,
     config.qwen.queryTimeoutMs,
-    factualMemory,
+    deps.repos.factualMemory,
     config.factualMemory.maxInPrompt,
-    ragPipeline,
+    deps.ragPipeline,
     contextCompressor,
     compressionConfig
   );
-
-  const controller = new TelegramBotController(handleUserMessage);
-
-  // Verificação opcional ao montar o app (aviso se Qwen não estiver disponível)
-  assistant.isAvailable().then((available) => {
-    if (!available) {
-      console.warn(
-        'Aviso: Qwen Code pode não estar instalado ou configurado. A partir do SDK 0.1.1 o CLI vem embutido.'
-      );
-    }
-  }).catch((e) => console.warn('isAvailable:', e));
-
-  return { messaging, controller };
 }
+
