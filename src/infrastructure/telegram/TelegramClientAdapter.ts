@@ -43,14 +43,29 @@ export class TelegramClientAdapter implements IMessagingClient {
     await this.bot.telegram.sendPhoto(chatId, photo, { caption });
   }
 
-  async start(): Promise<void> {
-    this.bot.command('meuid', (ctx) =>
-      ctx.reply(
-        `Seu Chat ID: <code>${ctx.chat.id}</code>\n\nAdicione este valor em TELEGRAM_ALLOWED_CHAT_IDS no .env para restringir o bot só a você.`,
-        { parse_mode: 'HTML' }
-      )
-    );
+  async setCommands(commands: { command: string; description: string }[]): Promise<void> {
+    const maxRetries = 3;
+    let attempt = 0;
 
+    while (attempt < maxRetries) {
+      try {
+        await this.bot.telegram.setMyCommands(commands);
+        return;
+      } catch (err: unknown) {
+        attempt++;
+        const isTimeout = err && typeof err === 'object' && 'code' in (err as any) && (err as any).code === 'ETIMEDOUT';
+        
+        if (attempt >= maxRetries || !isTimeout) {
+          throw err;
+        }
+
+        const waitTime = Math.pow(2, attempt) * 2000; // 4s, 8s...
+        await new Promise((resolve) => setTimeout(resolve, waitTime));
+      }
+    }
+  }
+
+  async start(): Promise<void> {
     this.bot.on('text', async (ctx) => {
       const msg: IncomingMessage = {
         chatId: String(ctx.chat.id),
@@ -62,12 +77,6 @@ export class TelegramClientAdapter implements IMessagingClient {
         await this.handler(msg);
       }
     });
-
-    this.bot.start((ctx) =>
-      ctx.reply(
-        'Olá! Sou um bot conectado ao Qwen. Envie qualquer pergunta ou tarefa em texto que eu processarei com o assistente. Use /meuid para ver seu Chat ID.'
-      )
-    );
 
     await this.bot.launch();
   }

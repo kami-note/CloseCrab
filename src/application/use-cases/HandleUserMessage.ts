@@ -55,7 +55,7 @@ export class HandleUserMessage {
 
   async execute(message: IncomingMessage): Promise<void> {
     console.log(`[HandleUserMessage] Iniciando processamento para chat ${message.chatId}: "${message.text?.slice(0, 50)}..."`);
-    const validation = this.validator.validate(message);
+    const validation = await this.validator.validate(message);
     if (!validation.valid) {
       await this.messaging.sendText(message.chatId, validation.errorMessage);
       return;

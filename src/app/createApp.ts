@@ -4,12 +4,19 @@ import { HandleUserMessage } from '../application/use-cases/HandleUserMessage.js
 import { MessageValidator } from '../application/services/MessageValidator.js';
 import { ConversationPromptBuilder } from '../application/services/ConversationPromptBuilder.js';
 import { TelegramBotController } from '../interfaces/telegram/TelegramBotController.js';
+import { TelegramCommandRegistry } from '../interfaces/telegram/TelegramCommandRegistry.js';
+import { StartCommand } from '../interfaces/telegram/commands/StartCommand.js';
+import { MeUidCommand } from '../interfaces/telegram/commands/MeUidCommand.js';
+import { HelpCommand } from '../interfaces/telegram/commands/HelpCommand.js';
+import { RegisterCommand } from '../interfaces/telegram/commands/RegisterCommand.js';
+import { ApproveCommand } from '../interfaces/telegram/commands/ApproveCommand.js';
 import { QwenAssistantAdapter } from '../infrastructure/qwen/QwenAssistantAdapter.js';
 import { TelegramClientAdapter } from '../infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from '../infrastructure/session/FileConversationSessionRepository.js';
 import { SimpleContextCompressor } from '../infrastructure/session/SimpleContextCompressor.js';
 import { FileFactualMemoryRepository } from '../infrastructure/memory/FileFactualMemoryRepository.js';
+import { FileUserRepository } from '../infrastructure/user/FileUserRepository.js';
 import { OpenAiEmbeddingAdapter } from '../infrastructure/embedding/OpenAiEmbeddingAdapter.js';
 import { GoogleTranslateAdapter } from '../infrastructure/translation/GoogleTranslateAdapter.js';
 import { FactualMemoryRagPipeline } from '../application/services/FactualMemoryRagPipeline.js';
@@ -20,7 +27,9 @@ import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import { WhatsAppService } from '../infrastructure/whatsapp/WhatsAppService.js';
+import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
+import type { IUserRepository } from '../domain/ports/IUserRepository.js';
 import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
 
 export interface App {
@@ -40,7 +49,7 @@ export function createApp(): App {
   const whatsapp = new WhatsAppService({
     inbox: repos.inbox,
     onQr: async (qrPath) => {
-      const adminId = config.telegram.allowedChatIds[0];
+      const adminId = config.telegram.allowedChatIds?.[0];
       if (adminId && messaging.sendImage) {
         await messaging.sendImage(adminId, qrPath, 'Escaneie este QR Code para conectar o WhatsApp ao CloseCrab.');
       }
@@ -48,7 +57,7 @@ export function createApp(): App {
   });
 
   // 3. Inteligência e RAG (Opcional)
-  const rag = createRagStack(repos.factualMemory);
+  const rag = createRagStack(repos.factualMemory, config);
 
   // 4. MCP e Subagentes
   const subagentRegistry = getSubagentRegistry();
@@ -64,7 +73,10 @@ export function createApp(): App {
     enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
   });
 
-  // 5. Lógica de Aplicação (Use Case)
+  // 5. Comandos do Telegram
+  const commandRegistry = createTelegramCommandRegistry(repos.user, messaging);
+
+  // 6. Lógica de Aplicação (Use Case)
   const handleUserMessage = createHandleUserMessage({
     assistant,
     messaging,
@@ -74,12 +86,35 @@ export function createApp(): App {
     ragPipeline: rag?.pipeline,
   });
 
-  const controller = new TelegramBotController(handleUserMessage);
+  const controller = new TelegramBotController(handleUserMessage, messaging, commandRegistry);
 
   // Verificação assíncrona (non-blocking)
   assistant.isAvailable().then(ok => !ok && console.warn('Aviso: Qwen CLI não detectado.')).catch(() => {});
 
   return { messaging, controller, whatsapp };
+}
+
+/** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
+function createRagStack(
+  factualMemory: IFactualMemoryRepository,
+  cfg: { rag: { embeddingEnabled: boolean; embeddingApiKey?: string; embeddingModel?: string; embeddingTopK: number; translationEnabled: boolean; googleTranslateApiKey?: string } }
+): { pipeline?: FactualMemoryRagPipeline } {
+  if (!cfg.rag.embeddingEnabled || !cfg.rag.embeddingApiKey) {
+    return {};
+  }
+  const embedding = new OpenAiEmbeddingAdapter({
+    apiKey: cfg.rag.embeddingApiKey,
+    model: cfg.rag.embeddingModel ?? 'text-embedding-3-small',
+  });
+  const translation =
+    cfg.rag.translationEnabled && cfg.rag.googleTranslateApiKey
+      ? new GoogleTranslateAdapter({ apiKey: cfg.rag.googleTranslateApiKey })
+      : undefined;
+  const pipeline = new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
+    translationEnabled: cfg.rag.translationEnabled,
+    embeddingTopK: cfg.rag.embeddingTopK,
+  });
+  return { pipeline };
 }
 
 /** Agrupa a criação de adaptadores e repositórios persistentes. */
@@ -98,6 +133,7 @@ function createInfrastructure() {
     session: new FileConversationSessionRepository(config.conversation.sessionsDir),
     factualMemory: new FileFactualMemoryRepository(config.factualMemory.dir),
     taskIndex: new FileTaskIndexRepository(config.tasks.filePath),
+    user: new FileUserRepository('./data/users'),
   };
 
   const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
@@ -112,28 +148,6 @@ function createInfrastructure() {
   return { assistant, messaging, repos, services: { stickerService, cronRunner } };
 }
 
-/** Monta a stack de RAG (Embedding + Tradução) se habilitado. */
-function createRagStack(factualMemory: FileFactualMemoryRepository) {
-  if (!config.rag.embeddingEnabled || !config.rag.embeddingApiKey) return null;
-
-  const translation = config.rag.googleTranslateApiKey && config.rag.translationProvider === 'google'
-    ? new GoogleTranslateAdapter({ apiKey: config.rag.googleTranslateApiKey })
-    : undefined;
-
-  const embedding = new OpenAiEmbeddingAdapter({
-    apiKey: config.rag.embeddingApiKey!,
-    model: config.rag.embeddingModel,
-    dimensions: config.rag.embeddingDimensions,
-  });
-
-  const pipeline = new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
-    translationEnabled: config.rag.translationEnabled,
-    embeddingTopK: config.rag.embeddingTopK,
-  });
-
-  return { pipeline };
-}
-
 /** Helper para configurar o use case principal. */
 function createHandleUserMessage(deps: {
   assistant: QwenAssistantAdapter;
@@ -143,7 +157,7 @@ function createHandleUserMessage(deps: {
   subagentRegistry: any;
   ragPipeline?: FactualMemoryRagPipeline;
 }) {
-  const validator = new MessageValidator(config.telegram.allowedChatIds);
+  const validator = new MessageValidator(deps.repos.user, config.telegram.allowedChatIds);
   const promptBuilder = new ConversationPromptBuilder(deps.subagentRegistry);
   const contextCompressor = config.conversation.compressionEnabled ? new SimpleContextCompressor() : undefined;
   
@@ -170,5 +184,19 @@ function createHandleUserMessage(deps: {
     contextCompressor,
     compressionConfig
   );
+}
+
+/** Configura o registro de comandos do Telegram. */
+function createTelegramCommandRegistry(userRepo: IUserRepository, messaging: IMessagingClient): TelegramCommandRegistry {
+  const registry = new TelegramCommandRegistry();
+  const adminIds = config.telegram.allowedChatIds;
+
+  registry.register(new StartCommand());
+  registry.register(new HelpCommand(registry));
+  registry.register(new MeUidCommand());
+  registry.register(new RegisterCommand(userRepo, messaging, adminIds));
+  registry.register(new ApproveCommand(userRepo, messaging, adminIds));
+
+  return registry;
 }
 

@@ -29,7 +29,7 @@ export class WhatsAppService {
     });
 
     this.client.on('qr', async (qr) => {
-      console.log('--- WHATSAPP QR CODE ---');
+      console.log('--- WHATSAPP QR CODE GENERATED ---');
       qrcodeTerminal.generate(qr, { small: true });
       console.log('Escaneie o QR Code acima com seu WhatsApp.');
 
@@ -37,17 +37,33 @@ export class WhatsAppService {
         try {
           const qrPath = path.join(os.tmpdir(), `whatsapp-qr-${Date.now()}.png`);
           await QRCode.toFile(qrPath, qr);
+          console.log(`Imagem do QR Code gerada em: ${qrPath}`);
           await onQr(qrPath);
-          // Opcional: remover o arquivo após o envio é responsabilidade de quem envia ou do temporário do SO.
+          console.log('QR Code enviado para o callback onQr.');
         } catch (err) {
-          console.error('Erro ao gerar imagem do QR Code:', err);
+          console.error('Erro ao gerar/enviar imagem do QR Code:', err);
         }
+      } else {
+        console.warn('Aviso: onQr callback não definido, QR Code não será enviado via mensagem.');
       }
+    });
+
+    this.client.on('auth_failure', (msg) => {
+      console.error('FALHA NA AUTENTICAÇÃO DO WHATSAPP:', msg);
+    });
+
+    this.client.on('disconnected', (reason) => {
+      console.warn('WhatsApp desconectado:', reason);
+      this.isReady = false;
     });
 
     this.client.on('ready', () => {
       console.log('WhatsApp is ready!');
       this.isReady = true;
+    });
+
+    this.client.on('loading_screen', (percent, message) => {
+      console.log('WhatsApp Loading:', percent, message);
     });
 
     this.client.on('message', async (msg) => {

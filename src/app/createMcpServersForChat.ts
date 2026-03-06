@@ -85,9 +85,9 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
       }),
     };
 
-    if (envFilePath) {
+    /*if (envFilePath) {
       mcpServers.config = createConfigMcpServer({ envFilePath });
-    }
+    }*/
 
     if (whatsappService) {
       mcpServers.whatsapp = createWhatsAppMcpServer({

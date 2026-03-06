@@ -34,6 +34,11 @@ export interface IMessagingClient {
   stop(): Promise<void>;
 
   /**
+   * Define os comandos do bot no Telegram.
+   */
+  setCommands?(commands: { command: string; description: string }[]): Promise<void>;
+
+  /**
    * Registra handler para mensagens recebidas.
    */
   onMessage(handler: MessageHandler): void;
