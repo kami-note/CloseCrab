@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.wwebjs_auth
+.wwebjs_cache
+data/
+*.log
+.env
+Dockerfile
+docker-compose.yaml
+package-lock.json

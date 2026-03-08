@@ -30,8 +30,8 @@ export class QwenAssistantAdapter implements IAssistantService {
   constructor(private readonly defaultOptions: QueryOptions = {}) {}
 
   async isAvailable(): Promise<boolean> {
+    const opts = { ...this.defaultOptions, maxSessionTurns: 1, env: getEnvWithPath() } as any;
     try {
-      const opts = { ...this.defaultOptions, maxSessionTurns: 1, env: getEnvWithPath() } as Parameters<typeof query>[0]['options'];
       const result = query({
         prompt: 'ok',
         options: opts,
@@ -40,7 +40,24 @@ export class QwenAssistantAdapter implements IAssistantService {
         break;
       }
       return true;
-    } catch {
+    } catch (err) {
+      const error = err as any;
+      if (error.code === 'ENOENT') {
+        const currentCwd = this.defaultOptions.cwd ?? process.cwd();
+        console.error(`[QwenAdapter] Erro ao disparar CLI (ENOENT). ExecPath: ${process.execPath}, CWD: ${currentCwd}`);
+        
+        // Tenta usar o "qwen" global como último recurso se o bundle falhar
+        try {
+          const fallbackOpts = { ...opts, pathToQwenExecutable: 'qwen' };
+          const fallbackResult = query({ prompt: 'ok', options: fallbackOpts as any });
+          for await (const _ of fallbackResult) { break; }
+          console.log('[QwenAdapter] Usando "qwen" global como fallback.');
+          (this.defaultOptions as any).pathToQwenExecutable = 'qwen';
+          return true;
+        } catch {
+          return false;
+        }
+      }
       return false;
     }
   }
