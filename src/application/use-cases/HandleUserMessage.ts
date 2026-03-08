@@ -10,6 +10,7 @@ import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMess
 import type { IConversationPromptBuilder } from '../services/ConversationPromptBuilder.js';
 import type { FactualMemoryRagPipeline } from '../services/FactualMemoryRagPipeline.js';
 import type { IMessageValidator } from '../services/MessageValidator.js';
+import { formatError, UserMessages } from '../userMessages.js';
 
 /**
  * Caso de uso: mensagem vai para o inbox da IA; a IA lê e responde no chat via MCP.
@@ -58,7 +59,9 @@ export class HandleUserMessage {
     console.log(`[HandleUserMessage] Iniciando processamento para chat ${message.chatId}: "${message.text?.slice(0, 50)}..."`);
     const validation = await this.validator.validate(message);
     if (!validation.valid) {
-      await messaging.sendText(message.chatId, validation.errorMessage);
+      if (validation.errorMessage) {
+        await messaging.sendText(message.chatId, validation.errorMessage);
+      }
       return;
     }
 
@@ -143,7 +146,7 @@ export class HandleUserMessage {
             if (errorFromChunk.includes('53') || errorFromChunk.includes('FatalTurnLimitedError')) {
               console.error(`[DICA] A sessão principal estourou o limite de turnos (config.qwen.maxSessionTurns).`);
             }
-            await messaging.sendText(chatId, `Erro: ${chunk.error}`);
+            await messaging.sendText(chatId, formatError(chunk.error));
             return;
           }
         }
@@ -162,7 +165,7 @@ export class HandleUserMessage {
       }
 
       const assistantSentAt = Date.now();
-      const assistantContent = errorFromChunk != null ? `Erro: ${errorFromChunk}` : fullReply;
+      const assistantContent = errorFromChunk != null ? formatError(errorFromChunk) : fullReply;
       // Só grava turno aqui se NÃO enviou nada via MCP (o sendToChat já grava se usou ferramenta)
       if (!sentViaMcpRef.current && assistantContent) {
         await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
@@ -170,11 +173,11 @@ export class HandleUserMessage {
     } catch (err) {
       const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
       const msg = isTimeout
-        ? 'A consulta demorou muito e foi cancelada. Tente de novo.'
+        ? UserMessages.errorTimeout
         : err instanceof Error
           ? err.message
-          : 'Erro ao consultar o assistente.';
-      const errorText = `Erro: ${msg}`;
+          : UserMessages.errorAssistantGeneric;
+      const errorText = formatError(msg);
       await this.appendAssistantTurn(chatId, errorText, undefined, Date.now());
       await messaging.sendText(chatId, errorText);
     }

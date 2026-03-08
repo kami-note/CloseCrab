@@ -1,8 +1,16 @@
+import path from 'path';
 import { query } from '@qwen-code/sdk';
 import type { IAssistantService, QueryOptions } from '../../domain/ports/IAssistantService.js';
 import type { QueryResult, QueryResultChunk } from '../../domain/entities/QueryResult.js';
 
 type ContentBlock = { type: string; text?: string; thinking?: string; [key: string]: unknown };
+
+/** PATH com dir do Node no início (fixa spawn "node" ENOENT com nvm). */
+function getEnvWithPath(): Record<string, string> {
+  const nodeDir = path.dirname(process.execPath);
+  const base = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+  return { PATH: `${nodeDir}:${base}` };
+}
 
 /** Converte conteúdo da IA em texto visível ao usuário. Ignora blocos "thinking" (raciocínio interno). */
 function contentToText(content: string | ContentBlock[] | undefined): string {
@@ -23,9 +31,10 @@ export class QwenAssistantAdapter implements IAssistantService {
 
   async isAvailable(): Promise<boolean> {
     try {
+      const opts = { ...this.defaultOptions, maxSessionTurns: 1, env: getEnvWithPath() } as Parameters<typeof query>[0]['options'];
       const result = query({
         prompt: 'ok',
-        options: { ...this.defaultOptions, maxSessionTurns: 1 } as Parameters<typeof query>[0]['options'],
+        options: opts,
       });
       for await (const _ of result) {
         break;
@@ -49,6 +58,7 @@ export class QwenAssistantAdapter implements IAssistantService {
     if (merged.excludeTools) sdkOptions.excludeTools = merged.excludeTools;
     if (merged.permissionMode) sdkOptions.permissionMode = merged.permissionMode;
     if (merged.abortController) sdkOptions.abortController = merged.abortController;
+    sdkOptions.env = getEnvWithPath();
 
     const stream = query({
       prompt,

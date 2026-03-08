@@ -78,6 +78,7 @@ export class TelegramClientAdapter implements IMessagingClient {
         text: ctx.message.text ?? '',
         userId: ctx.from?.id.toString(),
         username: ctx.from?.username,
+        source: 'telegram',
       };
       if (this.handler) {
         await this.handler(msg);

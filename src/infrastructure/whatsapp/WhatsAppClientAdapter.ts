@@ -93,6 +93,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
         text: (msg.body || '') + extraInfo,
         userId: msg.from,
         username: contact.pushname || msg.from,
+        source: 'whatsapp',
       };
       await this.handler(incoming);
     });
@@ -142,7 +143,54 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     await this.client.sendMessage(this.formatChatId(chatId), media, { sendMediaAsSticker: true });
   }
 
+  /**
+   * Remove arquivos Singleton* do Chromium (SingletonLock, SingletonSocket, SingletonCookie)
+   * em diretórios de perfil. Em Docker, ao reiniciar o container o hostname muda e o Chromium
+   * interpreta o lock antigo como "outro computador" e falha com Code 21.
+   * Ver: https://github.com/puppeteer/puppeteer/issues/4860
+   */
+  private static clearChromiumSingletonLocks(dir: string, depth = 0): void {
+    if (depth > 5) return;
+    if (!fs.existsSync(dir)) return;
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        try {
+          if (e.isDirectory()) {
+            this.clearChromiumSingletonLocks(full, depth + 1);
+            const lock = path.join(full, 'SingletonLock');
+            const socket = path.join(full, 'SingletonSocket');
+            const cookie = path.join(full, 'SingletonCookie');
+            if (fs.existsSync(lock)) fs.unlinkSync(lock);
+            if (fs.existsSync(socket)) fs.unlinkSync(socket);
+            if (fs.existsSync(cookie)) fs.unlinkSync(cookie);
+          } else if (e.isFile() && /^Singleton/.test(e.name)) {
+            fs.unlinkSync(full);
+          }
+        } catch {
+          // Ignora erros em arquivos individuais
+        }
+      }
+    } catch {
+      // Ignora erros de leitura do diretório
+    }
+  }
+
+  private static clearAllChromiumLocks(): void {
+    const baseDirs = [
+      path.join(process.cwd(), '.wwebjs_auth'),
+      path.join(process.cwd(), '.wwebjs_cache'),
+      path.join(os.homedir(), '.config', 'chromium'),
+      path.join(os.homedir(), '.config', 'google-chrome'),
+    ];
+    for (const dir of baseDirs) {
+      this.clearChromiumSingletonLocks(dir);
+    }
+  }
+
   async start(): Promise<void> {
+    WhatsAppClientAdapter.clearAllChromiumLocks();
     this.status = 'initializing';
     await this.client.initialize();
   }

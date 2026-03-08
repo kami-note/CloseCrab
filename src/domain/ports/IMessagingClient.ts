@@ -54,6 +54,8 @@ export interface IncomingMessage {
   text: string;
   userId?: string;
   username?: string;
+  /** Canal de origem. Usado para aplicar regras por plataforma (ex.: lista de permitidos só no Telegram). */
+  source?: 'telegram' | 'whatsapp';
 }
 
 export type MessageHandler = (message: IncomingMessage) => Promise<void>;

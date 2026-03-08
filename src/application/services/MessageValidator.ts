@@ -1,5 +1,6 @@
 import type { IncomingMessage } from '../../domain/ports/IMessagingClient.js';
 import type { IUserRepository } from '../../domain/ports/IUserRepository.js';
+import { UserMessages } from '../userMessages.js';
 
 /**
  * Resultado da validação: ok ou mensagem de erro para enviar ao usuário.
@@ -23,23 +24,24 @@ export class MessageValidator implements IMessageValidator {
   ) {}
 
   async validate(message: IncomingMessage): Promise<ValidationResult> {
-    // 1. Verificar se está na lista fixa do .env
-    const isAlwaysAllowed = this.allowedChatIds !== null && this.allowedChatIds.includes(message.chatId);
-    
-    if (!isAlwaysAllowed) {
-      // 2. Verificar no repositório de usuários
-      const user = await this.userRepository.findById(message.chatId);
-      if (!user || !user.isAuthorized) {
-        return { 
-          valid: false, 
-          errorMessage: 'Este bot é de uso privado. Se você deseja solicitar acesso, use o comando /register.' 
-        };
+    // Lista de permitidos e /register só fazem sentido no Telegram; WhatsApp não usa essa validação.
+    const isWhatsApp = message.source === 'whatsapp';
+    if (!isWhatsApp) {
+      const isAlwaysAllowed = this.allowedChatIds !== null && this.allowedChatIds.includes(message.chatId);
+      if (!isAlwaysAllowed) {
+        const user = await this.userRepository.findById(message.chatId);
+        if (!user || !user.isAuthorized) {
+          return {
+            valid: false,
+            errorMessage: UserMessages.validationPrivateUse,
+          };
+        }
       }
     }
 
     // 3. Verificar conteúdo
     if (!message.text?.trim()) {
-      return { valid: false, errorMessage: 'Envie uma mensagem de texto para eu processar.' };
+      return { valid: false, errorMessage: UserMessages.validationEmptyText };
     }
 
     return { valid: true };
