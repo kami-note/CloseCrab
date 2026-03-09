@@ -74,6 +74,7 @@ export class TelegramClientAdapter implements IMessagingClient {
   async start(): Promise<void> {
     this.bot.on('text', async (ctx) => {
       const msg: IncomingMessage = {
+        id: String(ctx.message.message_id),
         chatId: String(ctx.chat.id),
         text: ctx.message.text ?? '',
         userId: ctx.from?.id.toString(),

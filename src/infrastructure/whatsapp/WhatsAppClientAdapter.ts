@@ -115,6 +115,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
 
       const contact = await msg.getContact();
       const incoming: IncomingMessage = {
+        id: msg.id._serialized,
         chatId: msg.from,
         text: (msg.body || '') + extraInfo,
         userId: msg.from,

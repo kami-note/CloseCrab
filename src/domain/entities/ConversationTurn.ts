@@ -11,4 +11,6 @@ export interface ConversationTurn {
   readonly sentAt: number;
   /** Timestamp (ms) em que a outra parte leu, se conhecido (ex.: usuário respondeu após a mensagem do assistente). */
   readonly readAt?: number;
+  /** ID único da mensagem na plataforma de origem (se houver). */
+  readonly messageId?: string;
 }

@@ -50,6 +50,8 @@ export interface IMessagingClient {
 }
 
 export interface IncomingMessage {
+  /** Identificador único da mensagem (ex.: message_id do Telegram ou _serialized do WhatsApp). */
+  id?: string;
   chatId: string;
   text: string;
   userId?: string;

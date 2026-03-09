@@ -105,9 +105,9 @@ export class QwenAssistantAdapter implements IAssistantService {
       model: merged.model,
       maxSessionTurns: merged.maxSessionTurns,
       timeout: {
-        controlRequest: 120000,
-        mcpRequest: 60000,
-        canUseTool: 60000,
+        controlRequest: 180000,
+        mcpRequest: 120000,
+        canUseTool: 120000,
       },
       stderr: (data: string) => {
         if (data.includes('auth') || data.includes('login') || data.includes('API key') || data.includes('http')) {
