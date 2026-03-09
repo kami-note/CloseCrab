@@ -36,10 +36,12 @@ function buildSubagentBlock(registry: SubagentRegistry): string {
 
 const TELEGRAM_FORMAT = `Responda no Telegram, texto simples, sem Markdown (nada de **, \`, etc.). Seja conciso.`;
 
+const WORKSPACE_INTELLIGENCE = `Trabalhe de forma inteligente: use data/area_de_trabalho/ para gerar relatórios, organizar dados complexos ou quando um arquivo for mais prático que texto longo. Informe sempre o caminho.`;
+
 const ANTI_HALLUCINATION = `Baseie-se apenas no histórico e ferramentas (read_inbox, list_scheduled, etc.). Não invente dados.`;
 
 const INBOX_BASE = (chatId: string) =>
-  `Responda em português. ${TELEGRAM_FORMAT} ${ANTI_HALLUCINATION} Mensagens novas no inbox. Use read_inbox(chat_id="${chatId}"), depois send_message ou send_sticker.`;
+  `Responda em português. ${TELEGRAM_FORMAT} ${WORKSPACE_INTELLIGENCE} ${ANTI_HALLUCINATION} Mensagens novas no inbox. Use read_inbox(chat_id="${chatId}"), depois send_message ou send_sticker.`;
 
 const CRONJOB_INSTRUCTIONS = `MCP cronjob: agende com schedule_cron ou schedule_at; veja com list_scheduled.`;
 

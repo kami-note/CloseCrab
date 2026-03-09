@@ -82,8 +82,16 @@ export class TelegramClientAdapter implements IMessagingClient {
         source: 'telegram',
       };
       if (this.handler) {
-        await this.handler(msg);
+        try {
+          await this.handler(msg);
+        } catch (err) {
+          console.error(`[Telegram-Handler] Erro ao processar mensagem ${msg.id}:`, err);
+        }
       }
+    });
+
+    this.bot.catch((err, ctx) => {
+      console.error(`[Telegraf] Erro não tratado para ${ctx.updateType}:`, err);
     });
 
     let retryCount = 0;

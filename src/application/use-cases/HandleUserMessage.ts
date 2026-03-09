@@ -95,7 +95,7 @@ export class HandleUserMessage {
 
     try {
       // Marcar leitura das mensagens anteriores da IA
-      await this.session.markLastAssistantReadAt(chatId, Date.now());
+      await this.session.markLastAssistantReadAt(chatId, Date.now()).catch(e => console.warn(`[HandleUserMessage] Aviso: falha ao marcar leitura (chat ${chatId}):`, e));
 
       let recentTurns: ConversationTurn[];
       let summaryBlock: string | undefined;
@@ -163,12 +163,12 @@ export class HandleUserMessage {
           } else if (chunk.type === 'error') {
             errorFromChunk = chunk.error;
             console.error(`[HandleUserMessage] Erro do assistente (chat ${chatId}):`, errorFromChunk);
-            await messaging.sendText(chatId, formatError(chunk.error));
+            await messaging.sendText(chatId, formatError(chunk.error)).catch(e => console.error('[HandleUserMessage] Falha ao enviar erro ao chat:', e));
             return;
           }
         }
         if (fullReply && !sentViaMcpRef.current) {
-          await messaging.sendText(chatId, fullReply);
+          await messaging.sendText(chatId, fullReply).catch(e => console.error('[HandleUserMessage] Falha ao enviar fullReply ao chat:', e));
         }
       };
 
@@ -187,12 +187,14 @@ export class HandleUserMessage {
         await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
       }
     } catch (err) {
+      console.error(`[HandleUserMessage] Erro capturado no catch final (chat ${chatId}):`, err);
       const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
       const msg = isTimeout ? UserMessages.errorTimeout : err instanceof Error ? err.message : UserMessages.errorAssistantGeneric;
       const errorText = formatError(msg);
-      await this.appendAssistantTurn(chatId, errorText, undefined, Date.now());
-      await messaging.sendText(chatId, errorText);
+      await this.appendAssistantTurn(chatId, errorText, undefined, Date.now()).catch(e => console.warn('[HandleUserMessage] Erro ao salvar turno de erro:', e));
+      await messaging.sendText(chatId, errorText).catch(e => console.error('[HandleUserMessage] Erro fatal ao tentar avisar o usuário do erro:', e));
     }
+
   }
 
   private async appendUserTurn(chatId: string, content: string, sentAt: number, messageId?: string): Promise<void> {

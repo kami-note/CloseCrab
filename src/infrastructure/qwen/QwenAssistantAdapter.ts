@@ -121,7 +121,10 @@ export class QwenAssistantAdapter implements IAssistantService {
     if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
     if (merged.coreTools) sdkOptions.coreTools = merged.coreTools;
     if (merged.excludeTools) sdkOptions.excludeTools = merged.excludeTools;
-    if (merged.permissionMode) sdkOptions.permissionMode = merged.permissionMode;
+    
+    // Default para 'yolo' se não especificado, permitindo uso autônomo das ferramentas
+    sdkOptions.permissionMode = merged.permissionMode || 'yolo';
+    
     if (merged.abortController) sdkOptions.abortController = merged.abortController;
 
     // Se não tiver chave no env, usa OAuth por padrão

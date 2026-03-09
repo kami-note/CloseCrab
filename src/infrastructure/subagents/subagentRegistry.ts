@@ -5,17 +5,20 @@ export const DEFAULT_MAX_TURNS_SYNC = 5;
 /** Máximo de turnos em modo background (default no runner). */
 export const DEFAULT_MAX_TURNS_BACKGROUND = 10;
 
+/** Ferramentas básicas de manipulação de arquivos e sistema que todos os agentes devem ter. */
+const BASE_SYSTEM_TOOLS = ['read_file', 'write_file', 'edit', 'list_directory', 'glob', 'grep_search', 'run_shell_command'];
+
 const DEFINITIONS: SubagentDefinition[] = [
   {
     id: 'pesquisador',
     name: 'Pesquisador',
     whenToUse: 'Quando precisar buscar informações objetivas, fatos, fontes ou pesquisar um tópico na web.',
     systemPrompt:
-      'Você é um assistente de pesquisa. Use web_search e web_fetch para buscar informações na web. Baseie-se apenas no que essas ferramentas retornarem; cite ou indique a origem (ex.: resultado de web_search/web_fetch). Se não encontrar informação suficiente, diga que não encontrou. Responda sempre em português de forma objetiva e concisa.',
-    maxSessionTurns: 15, // pesquisa exige vários turnos (busca + fetch + síntese); 5 causava exit 53 (FatalTurnLimitedError)
-    toolsDescription: 'web_search, web_fetch, report_to_main (background)',
+      'Você é um assistente de pesquisa. Use web_search e web_fetch para buscar informações na web. Baseie-se apenas no que essas ferramentas retornarem; cite ou indique a origem. Trabalhe de forma inteligente: salve relatórios detalhados ou grandes volumes de dados em data/area_de_trabalho/ e informe o caminho. Responda sempre em português de forma objetiva.',
+    maxSessionTurns: 15,
+    toolsDescription: 'web_search, web_fetch, read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
     queryOptions: {
-      coreTools: ['web_search', 'web_fetch'],
+      coreTools: ['web_search', 'web_fetch', ...BASE_SYSTEM_TOOLS],
       permissionMode: 'yolo',
     },
   },
@@ -24,11 +27,11 @@ const DEFINITIONS: SubagentDefinition[] = [
     name: 'Resumidor',
     whenToUse: 'Quando precisar resumir textos longos, listas ou destacar o essencial.',
     systemPrompt:
-      'Você é um assistente que resume textos e listas. Resuma apenas o que está no texto fornecido; não acrescente informações que não estejam no texto. Se não tiver o texto, diga que não tem conteúdo para resumir. Responda sempre em português de forma breve e clara. Máximo 300 palavras no resumo.',
-    maxSessionTurns: 3,
-    toolsDescription: 'report_to_main (background)',
+      'Você é um assistente que resume textos e listas. Resuma apenas o que está no texto fornecido; não acrescente informações que não estejam no texto. Se não tiver o texto, diga que não tem conteúdo para resumir. Responda sempre em português de forma breve e clara. Máximo 300 palavras no resumo. Você pode salvar resumos complexos em data/area_de_trabalho/.',
+    maxSessionTurns: 5,
+    toolsDescription: 'read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
     queryOptions: {
-      excludeTools: ['run_shell_command', 'write_file', 'edit'],
+      coreTools: [...BASE_SYSTEM_TOOLS],
       permissionMode: 'yolo',
     },
   },
@@ -37,11 +40,11 @@ const DEFINITIONS: SubagentDefinition[] = [
     name: 'Analista de Código',
     whenToUse: 'Quando precisar analisar, revisar código ou ler arquivos do projeto.',
     systemPrompt:
-      'Você é um assistente especializado em análise de código. Use read_file, read_many_files, list_directory, glob e grep_search para explorar o projeto. Comente apenas sobre arquivos ou trechos que você leu com as ferramentas; não invente conteúdo de arquivos. Se não tiver lido o trecho relevante, diga que precisa ler antes. Responda sempre em português de forma técnica e concisa.',
-    maxSessionTurns: 5,
-    toolsDescription: 'read_file, read_many_files, list_directory, glob, grep_search, report_to_main (background)',
+      'Você é um assistente especializado em análise de código. Use read_file, read_many_files, list_directory, glob e grep_search para explorar o projeto. Trabalhe de forma inteligente: para análises extensas ou revisões complexas, gere arquivos em data/area_de_trabalho/ e avise o usuário. Responda sempre em português de forma técnica e concisa.',
+    maxSessionTurns: 10,
+    toolsDescription: 'read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
     queryOptions: {
-      coreTools: ['read_file', 'read_many_files', 'list_directory', 'glob', 'grep_search'],
+      coreTools: ['read_many_files', ...BASE_SYSTEM_TOOLS],
       permissionMode: 'yolo',
     },
   },
@@ -56,11 +59,12 @@ Siga estas regras:
 3. CONTEXTO: Se uma mensagem for ambígua, use get_whatsapp_chat_history para entender o histórico antes de agir.
 4. RELATÓRIO: Se encontrar algo importante, relate no Telegram (quem, o que e por que é relevante).
 5. RESPOSTAS AUTÔNOMAS: Por padrão, relate e aguarde. Porém, se o usuário tiver deixado uma instrução clara de que está "indisponível", "dirigindo" ou "em reunião" (verifique na memória/fatos ou contexto anterior), você pode usar send_whatsapp_message para dar uma resposta curta e educada (ex: avisar que o usuário verá a mensagem em breve).
-6. LIMPEZA: Use read_whatsapp_inbox para consumir as mensagens processadas.`,
-    maxSessionTurns: 50, // Aumentado para 50 para lidar com volumes iniciais grandes de mensagens sem falhar.
-    toolsDescription: 'read_whatsapp_inbox, get_whatsapp_chat_history, send_whatsapp_message, list_whatsapp_chats, send_message (Telegram), report_to_main (background)',
+6. LIMPEZA: Use read_whatsapp_inbox para consumir as mensagens processadas.
+7. ARQUIVOS: Você pode salvar logs ou relatórios complexos em data/area_de_trabalho/.`,
+    maxSessionTurns: 50,
+    toolsDescription: 'read_whatsapp_inbox, get_whatsapp_chat_history, send_whatsapp_message, list_whatsapp_chats, send_message (Telegram), read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
     queryOptions: {
-      coreTools: ['read_whatsapp_inbox', 'get_whatsapp_chat_history', 'send_whatsapp_message', 'send_message', 'list_facts'],
+      coreTools: ['read_whatsapp_inbox', 'get_whatsapp_chat_history', 'send_whatsapp_message', 'send_message', 'list_facts', ...BASE_SYSTEM_TOOLS],
       permissionMode: 'yolo',
     },
   },
@@ -69,11 +73,11 @@ Siga estas regras:
     name: 'Assistente Geral',
     whenToUse: 'Quando a tarefa não se encaixa nos outros subagentes.',
     systemPrompt:
-      'Você é um assistente geral. Baseie-se apenas no que as ferramentas retornarem (web_search, web_fetch) ou no contexto da tarefa; cite a origem quando usar busca. Se não tiver a informação, diga que não sabe ou que não encontrou. Responda sempre em português de forma clara e concisa.',
-    maxSessionTurns: 12, // tarefas com web_search podem precisar de vários turnos; evita exit 53 (FatalTurnLimitedError)
-    toolsDescription: 'web_search, web_fetch, report_to_main (background)',
+      'Você é um assistente geral. Baseie-se nas ferramentas e no contexto. Trabalhe de forma inteligente: utilize data/area_de_trabalho/ para organizar informações complexas, criar documentos úteis ou relatórios detalhados. Informe sempre o caminho. Responda em português de forma clara.',
+    maxSessionTurns: 15,
+    toolsDescription: 'web_search, web_fetch, read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
     queryOptions: {
-      coreTools: ['web_search', 'web_fetch'],
+      coreTools: ['web_search', 'web_fetch', ...BASE_SYSTEM_TOOLS],
       permissionMode: 'yolo',
     },
   },
