@@ -30,7 +30,7 @@ import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
-import { NodemailerEmailAdapter } from '../infrastructure/email/NodemailerEmailAdapter.js';
+import { EmailServiceAdapter } from '../infrastructure/email/EmailServiceAdapter.js';
 import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IEmbeddingService } from '../domain/ports/IEmbeddingService.js';
 import type { ITranslationService } from '../domain/ports/ITranslationService.js';
@@ -198,12 +198,16 @@ function createInfrastructure() {
   cronRunner.reloadFromIndex();
 
   const email = config.email.enabled
-    ? new NodemailerEmailAdapter({
+    ? new EmailServiceAdapter({
         host: config.email.smtpHost,
         port: config.email.smtpPort,
         user: config.email.smtpUser,
         pass: config.email.smtpPass,
         from: config.email.from,
+        imapHost: config.email.imapHost,
+        imapPort: config.email.imapPort,
+        imapTls: config.email.imapTls,
+        oauth2: config.email.oauth2,
       })
     : undefined;
 

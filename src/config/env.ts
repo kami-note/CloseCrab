@@ -43,6 +43,9 @@ const envSchema = z
     EMAIL_SMTP_USER: z.string().optional(),
     EMAIL_SMTP_PASS: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
+    EMAIL_IMAP_HOST: z.string().optional(),
+    EMAIL_IMAP_PORT: z.string().optional(),
+    EMAIL_IMAP_TLS: z.string().optional(),
     // OAuth2 (Obrigatório para Outlook/Hotmail em 2026)
     EMAIL_OAUTH_CLIENT_ID: z.string().optional(),
     EMAIL_OAUTH_CLIENT_SECRET: z.string().optional(),
@@ -121,7 +124,10 @@ const envSchema = z
         smtpUser: raw.EMAIL_SMTP_USER,
         smtpPass: raw.EMAIL_SMTP_PASS,
         from: raw.EMAIL_FROM,
-        oauth2: raw.EMAIL_OAUTH_CLIENT_ID ? {
+        imapHost: raw.EMAIL_IMAP_HOST || raw.EMAIL_SMTP_HOST?.replace('smtp', 'imap'),
+        imapPort: parseInt(raw.EMAIL_IMAP_PORT ?? '993', 10),
+        imapTls: /^(1|true|yes)$/i.test(raw.EMAIL_IMAP_TLS ?? 'true'),
+        oauth2: (raw.EMAIL_OAUTH_CLIENT_ID && raw.EMAIL_OAUTH_CLIENT_SECRET && raw.EMAIL_OAUTH_REFRESH_TOKEN) ? {
           clientId: raw.EMAIL_OAUTH_CLIENT_ID,
           clientSecret: raw.EMAIL_OAUTH_CLIENT_SECRET,
           refreshToken: raw.EMAIL_OAUTH_REFRESH_TOKEN,
