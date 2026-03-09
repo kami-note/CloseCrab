@@ -36,6 +36,17 @@ const envSchema = z
     TRANSLATION_ENABLED: z.string().optional(),
     TRANSLATION_PROVIDER: z.string().optional(),
     GOOGLE_TRANSLATE_API_KEY: z.string().optional(),
+    // Email
+    EMAIL_ENABLED: z.string().optional(),
+    EMAIL_SMTP_HOST: z.string().optional(),
+    EMAIL_SMTP_PORT: z.string().optional(),
+    EMAIL_SMTP_USER: z.string().optional(),
+    EMAIL_SMTP_PASS: z.string().optional(),
+    EMAIL_FROM: z.string().optional(),
+    // OAuth2 (Obrigatório para Outlook/Hotmail em 2026)
+    EMAIL_OAUTH_CLIENT_ID: z.string().optional(),
+    EMAIL_OAUTH_CLIENT_SECRET: z.string().optional(),
+    EMAIL_OAUTH_REFRESH_TOKEN: z.string().optional(),
   })
   .transform((raw) => {
     const allowedChatIds = raw.TELEGRAM_ALLOWED_CHAT_IDS?.trim()
@@ -102,6 +113,19 @@ const envSchema = z
       },
       users: {
         dir: raw.USERS_DIR,
+      },
+      email: {
+        enabled: /^(1|true|yes)$/i.test(raw.EMAIL_ENABLED ?? 'false'),
+        smtpHost: raw.EMAIL_SMTP_HOST,
+        smtpPort: parseInt(raw.EMAIL_SMTP_PORT ?? '587', 10),
+        smtpUser: raw.EMAIL_SMTP_USER,
+        smtpPass: raw.EMAIL_SMTP_PASS,
+        from: raw.EMAIL_FROM,
+        oauth2: raw.EMAIL_OAUTH_CLIENT_ID ? {
+          clientId: raw.EMAIL_OAUTH_CLIENT_ID,
+          clientSecret: raw.EMAIL_OAUTH_CLIENT_SECRET,
+          refreshToken: raw.EMAIL_OAUTH_REFRESH_TOKEN,
+        } : undefined,
       },
     };
   });

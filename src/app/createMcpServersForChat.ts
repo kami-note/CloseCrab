@@ -6,6 +6,7 @@ import type { IMcpServersFactory, McpServersResult } from '../domain/ports/IMcpS
 import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.js';
 import type { ISubagentRunner } from '../domain/ports/ISubagentRunner.js';
 import type { IConversationSessionRepository } from '../domain/ports/IConversationSessionRepository.js';
+import type { IEmailService } from '../domain/ports/IEmailService.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -13,6 +14,7 @@ import type { StickerService } from '../infrastructure/stickers/StickerService.j
 import type { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
 import { createWhatsAppMcpServer } from '../infrastructure/mcp/WhatsAppMcpServer.js';
 import { createConfigMcpServer } from '../infrastructure/mcp/ConfigMcpServer.js';
+import { createEmailMcpServer } from '../infrastructure/mcp/EmailMcpServer.js';
 
 export interface McpServersFactoryDeps {
   inbox: IInboxRepository;
@@ -35,6 +37,8 @@ export interface McpServersFactoryDeps {
     category?: string;
     embedding?: number[];
   }>;
+  /** Serviço de e-mail (opcional). Se presente, send_email fica disponível. */
+  emailService?: IEmailService;
 }
 
 /**
@@ -54,6 +58,7 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
     subagentRunner,
     factualMemory,
     enrichFactForSave,
+    emailService,
   } = deps;
 
   const getForChat = (chatId: string, messagingOverride?: IMessagingClient): McpServersResult => {
@@ -129,6 +134,12 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
       mcpServers.whatsapp = createWhatsAppMcpServer({
         whatsappClient,
         inbox,
+      });
+    }
+
+    if (emailService) {
+      mcpServers.email = createEmailMcpServer({
+        emailService,
       });
     }
 

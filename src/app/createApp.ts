@@ -30,6 +30,7 @@ import { SubagentRunner } from '../infrastructure/subagents/SubagentRunner.js';
 import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistry.js';
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
+import { NodemailerEmailAdapter } from '../infrastructure/email/NodemailerEmailAdapter.js';
 import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IEmbeddingService } from '../domain/ports/IEmbeddingService.js';
 import type { ITranslationService } from '../domain/ports/ITranslationService.js';
@@ -75,6 +76,7 @@ export function createApp(): App {
     subagentRunner,
     envFilePath: '.env', // Caminho relativo à raiz do projeto
     enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
+    emailService: services.email,
   });
 
   // 5. Comandos do Telegram
@@ -195,7 +197,17 @@ function createInfrastructure() {
   });
   cronRunner.reloadFromIndex();
 
-  return { assistant, messaging, repos, services: { stickerService, cronRunner } };
+  const email = config.email.enabled
+    ? new NodemailerEmailAdapter({
+        host: config.email.smtpHost,
+        port: config.email.smtpPort,
+        user: config.email.smtpUser,
+        pass: config.email.smtpPass,
+        from: config.email.from,
+      })
+    : undefined;
+
+  return { assistant, messaging, repos, services: { stickerService, cronRunner, email } };
 }
 
 /** Helper para configurar o use case principal. */
