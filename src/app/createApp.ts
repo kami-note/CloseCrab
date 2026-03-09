@@ -176,7 +176,7 @@ function createInfrastructure() {
     session: new FileConversationSessionRepository(config.conversation.sessionsDir),
     factualMemory: new FileFactualMemoryRepository(config.factualMemory.dir),
     taskIndex: new FileTaskIndexRepository(config.tasks.filePath),
-    user: new FileUserRepository('./data/users'),
+    user: new FileUserRepository(config.users.dir),
   };
 
   const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);

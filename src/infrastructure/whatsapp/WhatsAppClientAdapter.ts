@@ -82,6 +82,22 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       this.emit('ready');
     });
 
+    this.client.on('disconnected', async (reason) => {
+      console.warn('[WhatsApp] Client disconnected:', reason);
+      this.isReady = false;
+      this.status = 'disconnected';
+      this.emit('disconnected', reason);
+      
+      // Attempt to reinitialize after a delay
+      setTimeout(() => {
+        console.log('[WhatsApp] Tentando reconectar...');
+        this.client.initialize().catch(err => {
+             console.error('[WhatsApp] Falha na reconexão:', err);
+             this.status = 'auth_failure'; // Stop trying if it fails hard
+        });
+      }, 5000);
+    });
+
     this.client.on('loading_screen', (percent, message) => {
       this.status = 'initializing';
     });
@@ -192,8 +208,9 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     const baseDirs = [
       path.join(process.cwd(), '.wwebjs_auth'),
       path.join(process.cwd(), '.wwebjs_cache'),
-      path.join(os.homedir(), '.config', 'chromium'),
-      path.join(os.homedir(), '.config', 'google-chrome'),
+      // Removing global home directories to avoid accidental data loss or permission issues
+      // path.join(os.homedir(), '.config', 'chromium'),
+      // path.join(os.homedir(), '.config', 'google-chrome'),
     ];
 
     for (const dir of baseDirs) {
@@ -229,7 +246,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   }
 
   async getChats() {
-    this.ensureReady();
+    await this.ensureReady();
     const chats = await this.client.getChats();
     return chats.map(c => ({
       id: c.id._serialized,
@@ -240,7 +257,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
   }
 
   async getChatHistory(chatId: string, limit: number = 10) {
-    this.ensureReady();
+    await this.ensureReady();
     const chat = await this.client.getChatById(this.formatChatId(chatId));
     const messages = await chat.fetchMessages({ limit });
     return messages.map(m => ({
@@ -255,7 +272,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
 
   /** Baixa a mídia de uma mensagem específica do histórico e retorna o caminho local. */
   async downloadMessageMedia(chatId: string, messageId: string): Promise<string> {
-    this.ensureReady();
+    await this.ensureReady();
     // Busca a mensagem no chat
     const chat = await this.client.getChatById(this.formatChatId(chatId));
     const messages = await chat.fetchMessages({ limit: 50 }); // Busca nas últimas 50
@@ -274,8 +291,19 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     return this.isReady;
   }
 
-  private ensureReady() {
-    if (!this.isReady) throw new Error('WhatsApp não está pronto.');
+  private async ensureReady(timeoutMs = 10000): Promise<void> {
+    if (this.isReady) return;
+
+    // If initializing, wait a bit
+    if (this.status === 'initializing' || this.status === 'qr_ready') {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            if (this.isReady) return;
+            await new Promise(r => setTimeout(r, 500));
+        }
+    }
+    
+    if (!this.isReady) throw new Error(`WhatsApp não está pronto (Status: ${this.status}).`);
   }
 
   private formatChatId(chatId: string): string {

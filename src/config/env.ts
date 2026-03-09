@@ -23,6 +23,7 @@ const envSchema = z
     QWEN_MODEL: z.string().optional(),
     QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
     TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
+    USERS_DIR: z.string().default('./data/users'),
     WHATSAPP_ENABLED: z.string().optional(),
     // RAG (memória factual com embedding)
     EMBEDDING_ENABLED: z.string().optional(),
@@ -98,6 +99,9 @@ const envSchema = z
       },
       tasks: {
         filePath: raw.TASKS_FILE_PATH,
+      },
+      users: {
+        dir: raw.USERS_DIR,
       },
     };
   });

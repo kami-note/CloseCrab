@@ -15,6 +15,7 @@ function safeFilename(chatId: string): string {
 export class FileFactualMemoryRepository implements IFactualMemoryRepository {
   private readonly dir: string;
   private initialized = false;
+  private readonly pendingByChat = new Map<string, Promise<any>>();
 
   constructor(dir: string = './data/factual-memory') {
     this.dir = dir;
@@ -47,6 +48,24 @@ export class FileFactualMemoryRepository implements IFactualMemoryRepository {
     await writeFile(this.filePath(chatId), JSON.stringify(entries, null, 0), 'utf-8');
   }
 
+  private async enqueue<T>(chatId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.pendingByChat.get(chatId);
+    const promise = (previous ?? Promise.resolve())
+        .catch(() => {}) // Ensure we continue even if previous failed
+        .then(operation);
+        
+    this.pendingByChat.set(chatId, promise);
+    
+    // Cleanup to prevent memory leaks
+    promise.finally(() => {
+        if (this.pendingByChat.get(chatId) === promise) {
+            this.pendingByChat.delete(chatId);
+        }
+    });
+    
+    return promise;
+  }
+
   async getForChat(chatId: string): Promise<FactualMemoryEntry[]> {
     return this.readEntries(chatId);
   }
@@ -55,18 +74,20 @@ export class FileFactualMemoryRepository implements IFactualMemoryRepository {
     chatId: string,
     entry: Omit<FactualMemoryEntry, 'id' | 'createdAt'>
   ): Promise<FactualMemoryEntry> {
-    const list = await this.readEntries(chatId);
-    const now = Date.now();
-    const newEntry: FactualMemoryEntry = {
-      id: randomUUID(),
-      fact: entry.fact,
-      category: entry.category,
-      createdAt: now,
-      ...(entry.embedding != null && entry.embedding.length > 0 ? { embedding: entry.embedding } : {}),
-    };
-    list.push(newEntry);
-    await this.writeEntries(chatId, list);
-    return newEntry;
+    return this.enqueue(chatId, async () => {
+      const list = await this.readEntries(chatId);
+      const now = Date.now();
+      const newEntry: FactualMemoryEntry = {
+        id: randomUUID(),
+        fact: entry.fact,
+        category: entry.category,
+        createdAt: now,
+        ...(entry.embedding != null && entry.embedding.length > 0 ? { embedding: entry.embedding } : {}),
+      };
+      list.push(newEntry);
+      await this.writeEntries(chatId, list);
+      return newEntry;
+    });
   }
 
   async searchByVector(chatId: string, vector: number[], limit: number): Promise<FactualMemoryEntry[]> {
@@ -88,11 +109,13 @@ export class FileFactualMemoryRepository implements IFactualMemoryRepository {
   }
 
   async remove(chatId: string, entryId: string): Promise<boolean> {
-    const list = await this.readEntries(chatId);
-    const idx = list.findIndex((e) => e.id === entryId);
-    if (idx === -1) return false;
-    list.splice(idx, 1);
-    await this.writeEntries(chatId, list);
-    return true;
+    return this.enqueue(chatId, async () => {
+      const list = await this.readEntries(chatId);
+      const idx = list.findIndex((e) => e.id === entryId);
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      await this.writeEntries(chatId, list);
+      return true;
+    });
   }
 }

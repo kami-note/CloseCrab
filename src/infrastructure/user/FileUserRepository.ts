@@ -9,6 +9,7 @@ export class FileUserRepository implements IUserRepository {
   private readonly filePath: string;
   private readonly dir: string;
   private initialized = false;
+  private saveQueue: Promise<void> = Promise.resolve();
 
   constructor(dir: string = './data/users') {
     this.dir = dir;
@@ -43,14 +44,27 @@ export class FileUserRepository implements IUserRepository {
   }
 
   async save(user: User): Promise<void> {
-    const users = await this.readUsers();
-    const index = users.findIndex(u => u.id === user.id);
-    if (index !== -1) {
-      users[index] = user;
-    } else {
-      users.push(user);
-    }
-    await this.writeUsers(users);
+    const operation = async () => {
+      const users = await this.readUsers();
+      const index = users.findIndex(u => u.id === user.id);
+      if (index !== -1) {
+        users[index] = user;
+      } else {
+        users.push(user);
+      }
+      await this.writeUsers(users);
+    };
+
+    // Chain the operation safely
+    // We append to the queue, but we ensure that if the previous operation failed, 
+    // we catch it so this one still runs.
+    const current = this.saveQueue
+      .catch(() => {}) 
+      .then(operation);
+      
+    this.saveQueue = current;
+    
+    return current;
   }
 
   async findAll(): Promise<User[]> {
