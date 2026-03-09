@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/main.js",
     "dev": "tsx watch src/main.ts",
-    "lint": "eslint src --ext .ts",
+    "lint": "eslint src",
     "postinstall": "node scripts/patch-qwen-node-path.cjs"
   },
   "keywords": [
