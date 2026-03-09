@@ -62,7 +62,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     this.setupEventListeners(onQr);
   }
 
-  private setupEventListeners(onQrCallback?: (qrPath: string) => Promise<void>) {
+  private setupEventListeners(_onQrCallback?: (qrPath: string) => Promise<void>) {
     this.client.on('qr', async (qr) => {
       this.lastQr = qr;
       this.lastQrTimestamp = Date.now();
@@ -98,7 +98,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       }, 5000);
     });
 
-    this.client.on('loading_screen', (percent, message) => {
+    this.client.on('loading_screen', (_percent, _message) => {
       this.status = 'initializing';
     });
 
@@ -194,12 +194,12 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
           try {
             fs.unlinkSync(fullPath);
             // console.log(`[WhatsApp] Lock removido: ${fullPath}`);
-          } catch (e) {
+          } catch (_e) {
             // Ignora erro se não conseguir remover (permissão, etc)
           }
         }
       }
-    } catch (err) {
+    } catch (_err) {
       // Ignora erros de leitura do diretório
     }
   }
