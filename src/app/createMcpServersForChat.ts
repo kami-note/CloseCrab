@@ -15,6 +15,7 @@ import type { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppC
 import { createWhatsAppMcpServer } from '../infrastructure/mcp/WhatsAppMcpServer.js';
 import { createConfigMcpServer } from '../infrastructure/mcp/ConfigMcpServer.js';
 import { createEmailMcpServer } from '../infrastructure/mcp/EmailMcpServer.js';
+import { createLatexMcpServer } from '../infrastructure/mcp/LatexMcpServer.js';
 
 export interface McpServersFactoryDeps {
   inbox: IInboxRepository;
@@ -124,6 +125,7 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
         subagentRunner,
         sendToChat,
       }),
+      latex: createLatexMcpServer(),
     };
 
     /*if (envFilePath) {
