@@ -7,7 +7,7 @@ export class WhatsAppQrCommand implements TelegramCommand {
   readonly description = 'Obtém o QR Code atual do WhatsApp (apenas admin)';
 
   constructor(
-    private readonly whatsapp: WhatsAppClientAdapter,
+    private readonly whatsapp: WhatsAppClientAdapter | undefined,
     private readonly messaging: IMessagingClient,
     private readonly adminChatIds: string[] | null
   ) {}
@@ -18,6 +18,11 @@ export class WhatsAppQrCommand implements TelegramCommand {
     // 1. Verificar se quem enviou é admin
     if (!this.adminChatIds?.includes(chatId)) {
       await ctx.reply('Você não tem permissão para usar este comando.');
+      return;
+    }
+
+    if (!this.whatsapp) {
+      await ctx.reply('⚠️ O serviço de WhatsApp está desativado nas configurações (WHATSAPP_ENABLED=0).');
       return;
     }
 

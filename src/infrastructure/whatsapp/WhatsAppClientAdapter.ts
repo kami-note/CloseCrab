@@ -43,9 +43,19 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
     }
 
     this.client = new Client({
-      authStrategy: new LocalAuth(),
+      authStrategy: new LocalAuth({
+        dataPath: path.join(process.cwd(), '.wwebjs_auth')
+      }),
       puppeteer: {
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-extensions'],
+        headless: true,
+        args: [
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-extensions',
+          '--disable-gpu',
+          '--no-zygote',
+          '--disable-dev-shm-usage',
+        ],
       },
     });
 
@@ -133,46 +143,47 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
 
   async sendImage(chatId: string, pathOrUrl: string, caption?: string): Promise<void> {
     this.ensureReady();
-    const media = pathOrUrl.startsWith('http') ? await MessageMedia.fromUrl(pathOrUrl) : MessageMedia.fromFilePath(pathOrUrl);
+    const media = await this.getMedia(pathOrUrl);
     await this.client.sendMessage(this.formatChatId(chatId), media, { caption });
   }
 
   async sendSticker(chatId: string, pathOrUrl: string): Promise<void> {
     this.ensureReady();
-    const media = pathOrUrl.startsWith('http') ? await MessageMedia.fromUrl(pathOrUrl) : MessageMedia.fromFilePath(pathOrUrl);
+    const media = await this.getMedia(pathOrUrl);
     await this.client.sendMessage(this.formatChatId(chatId), media, { sendMediaAsSticker: true });
+  }
+
+  private async getMedia(pathOrUrl: string): Promise<pkg.MessageMedia> {
+    return pathOrUrl.startsWith('http')
+      ? await MessageMedia.fromUrl(pathOrUrl)
+      : MessageMedia.fromFilePath(pathOrUrl);
   }
 
   /**
    * Remove arquivos Singleton* do Chromium (SingletonLock, SingletonSocket, SingletonCookie)
-   * em diretórios de perfil. Em Docker, ao reiniciar o container o hostname muda e o Chromium
-   * interpreta o lock antigo como "outro computador" e falha com Code 21.
-   * Ver: https://github.com/puppeteer/puppeteer/issues/4860
+   * em diretórios de perfil para evitar erro de Code 21 em ambientes Docker/reinicializações.
    */
   private static clearChromiumSingletonLocks(dir: string, depth = 0): void {
     if (depth > 5) return;
     if (!fs.existsSync(dir)) return;
+
     try {
       const entries = fs.readdirSync(dir, { withFileTypes: true });
-      for (const e of entries) {
-        const full = path.join(dir, e.name);
-        try {
-          if (e.isDirectory()) {
-            this.clearChromiumSingletonLocks(full, depth + 1);
-            const lock = path.join(full, 'SingletonLock');
-            const socket = path.join(full, 'SingletonSocket');
-            const cookie = path.join(full, 'SingletonCookie');
-            if (fs.existsSync(lock)) fs.unlinkSync(lock);
-            if (fs.existsSync(socket)) fs.unlinkSync(socket);
-            if (fs.existsSync(cookie)) fs.unlinkSync(cookie);
-          } else if (e.isFile() && /^Singleton/.test(e.name)) {
-            fs.unlinkSync(full);
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        
+        if (entry.isDirectory()) {
+          this.clearChromiumSingletonLocks(fullPath, depth + 1);
+        } else if (entry.isFile() && entry.name.startsWith('Singleton')) {
+          try {
+            fs.unlinkSync(fullPath);
+            // console.log(`[WhatsApp] Lock removido: ${fullPath}`);
+          } catch (e) {
+            // Ignora erro se não conseguir remover (permissão, etc)
           }
-        } catch {
-          // Ignora erros em arquivos individuais
         }
       }
-    } catch {
+    } catch (err) {
       // Ignora erros de leitura do diretório
     }
   }
@@ -184,6 +195,7 @@ export class WhatsAppClientAdapter extends EventEmitter implements IMessagingCli
       path.join(os.homedir(), '.config', 'chromium'),
       path.join(os.homedir(), '.config', 'google-chrome'),
     ];
+
     for (const dir of baseDirs) {
       this.clearChromiumSingletonLocks(dir);
     }

@@ -23,6 +23,7 @@ const envSchema = z
     QWEN_MODEL: z.string().optional(),
     QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
     TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
+    WHATSAPP_ENABLED: z.string().optional(),
     // RAG (memória factual com embedding)
     EMBEDDING_ENABLED: z.string().optional(),
     EMBEDDING_PROVIDER: z.string().optional(),
@@ -57,6 +58,9 @@ const envSchema = z
       telegram: {
         getBotToken: () => raw.TELEGRAM_BOT_TOKEN,
         allowedChatIds,
+      },
+      whatsapp: {
+        enabled: /^(1|true|yes)$/i.test(raw.WHATSAPP_ENABLED ?? 'true'), // Padrão true para não quebrar o comportamento atual
       },
       conversation: {
         sessionsDir: raw.CONVERSATION_SESSIONS_DIR,

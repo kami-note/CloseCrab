@@ -1,4 +1,5 @@
 import { createApp } from './app/createApp.js';
+import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
 
 /**
  * Ponto de entrada: Composition Root monta a aplicação.
@@ -7,6 +8,23 @@ async function main(): Promise<void> {
   console.log('[Main] Inicializando CloseCrab Multi-Plataforma...');
   
   const app = createApp();
+
+  // Verificação explícita do Qwen CLI e Status de Auth
+  const assistant = (app as any).assistant as QwenAssistantAdapter;
+  if (assistant) {
+    console.log('[Main] Verificando Qwen CLI...');
+    const ok = await assistant.isAvailable();
+    if (ok) {
+      console.log('[Main] Qwen CLI está pronto para uso.');
+    } else {
+      console.warn('[Main] AVISO: Qwen CLI não está disponível ou requer login.');
+      const lastError = assistant.getLastAuthError();
+      if (lastError) {
+        console.warn(`[Main] Detalhes do erro de Auth:\n${lastError}`);
+        console.warn('[Main] Verifique os logs acima para links de login OAuth se estiver em ambiente interativo.');
+      }
+    }
+  }
 
   // 1. Configura Handlers Globais de Mensagens
   app.messaging.onMessage(async (msg) => {

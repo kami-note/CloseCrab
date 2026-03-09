@@ -27,16 +27,20 @@ function contentToText(content: string | ContentBlock[] | undefined): string {
  * A partir do SDK 0.1.1 o CLI vem embutido; caso contrário, instale: npm install -g @qwen-code/qwen-code
  */
 export class QwenAssistantAdapter implements IAssistantService {
+  private lastAuthError?: string;
+
   constructor(private readonly defaultOptions: QueryOptions = {}) {}
 
+  /** Retorna a última mensagem de erro de autenticação capturada. */
+  getLastAuthError(): string | undefined {
+    return this.lastAuthError;
+  }
+
   async isAvailable(): Promise<boolean> {
-    const opts = { ...this.defaultOptions, maxSessionTurns: 1, env: getEnvWithPath() } as any;
     try {
-      const result = query({
-        prompt: 'ok',
-        options: opts,
-      });
-      for await (const _ of result) {
+      const stream = await this.performSdkQuery('ok', { maxSessionTurns: 1 });
+      // Consome o stream para garantir que executou sem erro
+      for await (const _ of stream) {
         break;
       }
       return true;
@@ -45,42 +49,13 @@ export class QwenAssistantAdapter implements IAssistantService {
       if (error.code === 'ENOENT') {
         const currentCwd = this.defaultOptions.cwd ?? process.cwd();
         console.error(`[QwenAdapter] Erro ao disparar CLI (ENOENT). ExecPath: ${process.execPath}, CWD: ${currentCwd}`);
-        
-        // Tenta usar o "qwen" global como último recurso se o bundle falhar
-        try {
-          const fallbackOpts = { ...opts, pathToQwenExecutable: 'qwen' };
-          const fallbackResult = query({ prompt: 'ok', options: fallbackOpts as any });
-          for await (const _ of fallbackResult) { break; }
-          console.log('[QwenAdapter] Usando "qwen" global como fallback.');
-          (this.defaultOptions as any).pathToQwenExecutable = 'qwen';
-          return true;
-        } catch {
-          return false;
-        }
       }
       return false;
     }
   }
 
   async query(prompt: string, options?: QueryOptions): Promise<QueryResult> {
-    const merged = { ...this.defaultOptions, ...options };
-
-    const sdkOptions: Record<string, unknown> = {
-      cwd: merged.cwd ?? process.cwd(),
-      model: merged.model,
-      maxSessionTurns: merged.maxSessionTurns,
-    };
-    if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
-    if (merged.coreTools) sdkOptions.coreTools = merged.coreTools;
-    if (merged.excludeTools) sdkOptions.excludeTools = merged.excludeTools;
-    if (merged.permissionMode) sdkOptions.permissionMode = merged.permissionMode;
-    if (merged.abortController) sdkOptions.abortController = merged.abortController;
-    sdkOptions.env = getEnvWithPath();
-
-    const stream = query({
-      prompt,
-      options: sdkOptions as Parameters<typeof query>[0]['options'],
-    });
+    const stream = await this.performSdkQuery(prompt, options);
 
     const chunks: AsyncIterable<QueryResultChunk> = {
       [Symbol.asyncIterator]: async function* () {
@@ -101,5 +76,81 @@ export class QwenAssistantAdapter implements IAssistantService {
     };
 
     return { chunks };
+  }
+
+  /**
+   * Executa a query no SDK, gerenciando opções e retry de autenticação.
+   */
+  private async performSdkQuery(prompt: string, options?: QueryOptions): Promise<AsyncIterable<any>> {
+    const mergedOptions = { ...this.defaultOptions, ...options };
+    const sdkOptions = this.buildSdkOptions(mergedOptions);
+
+    try {
+      return query({
+        prompt,
+        options: sdkOptions as any,
+      });
+    } catch (err) {
+      // Se falhar na chamada inicial (síncrona), tenta tratar erro de auth
+      return this.handleAuthErrorAndRetry(prompt, sdkOptions, err);
+    }
+  }
+
+  /**
+   * Constrói o objeto de opções para o SDK.
+   */
+  private buildSdkOptions(merged: QueryOptions): Record<string, unknown> {
+    const sdkOptions: Record<string, unknown> = {
+      cwd: merged.cwd ?? process.cwd(),
+      model: merged.model,
+      maxSessionTurns: merged.maxSessionTurns,
+      timeout: {
+        controlRequest: 120000,
+        mcpRequest: 60000,
+        canUseTool: 60000,
+      },
+      stderr: (data: string) => {
+        if (data.includes('auth') || data.includes('login') || data.includes('API key') || data.includes('http')) {
+          this.lastAuthError = data;
+          console.log(`[QwenCLI-AuthInfo] ${data.trim()}`);
+        }
+      },
+      env: getEnvWithPath(),
+    };
+
+    if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
+    if (merged.coreTools) sdkOptions.coreTools = merged.coreTools;
+    if (merged.excludeTools) sdkOptions.excludeTools = merged.excludeTools;
+    if (merged.permissionMode) sdkOptions.permissionMode = merged.permissionMode;
+    if (merged.abortController) sdkOptions.abortController = merged.abortController;
+
+    // Se não tiver chave no env, usa OAuth por padrão
+    if (!process.env.DASHSCOPE_API_KEY && !process.env.OPENAI_API_KEY) {
+      sdkOptions.authType = 'qwen-oauth';
+    }
+
+    return sdkOptions;
+  }
+
+  /**
+   * Tenta recuperar de erros de autenticação mudando para OAuth.
+   */
+  private async handleAuthErrorAndRetry(prompt: string, sdkOptions: Record<string, unknown>, err: unknown): Promise<AsyncIterable<any>> {
+    const error = err as any;
+    const msg = error.message || '';
+
+    if (msg.includes('auth') || msg.includes('login') || msg.includes('API key') || msg.includes('code 1')) {
+      console.log('[QwenAdapter] CLI requer autenticação ou falhou. Tentando qwen-oauth...');
+      try {
+        const oauthOpts = { ...sdkOptions, authType: 'qwen-oauth' };
+        return query({ prompt, options: oauthOpts as any });
+      } catch (oauthErr: any) {
+        this.lastAuthError = oauthErr.message;
+        console.error(`[QwenAdapter] Falha no login OAuth: ${oauthErr.message}`);
+        throw oauthErr;
+      }
+    }
+
+    throw err;
   }
 }

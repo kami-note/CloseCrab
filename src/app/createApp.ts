@@ -37,6 +37,7 @@ export interface App {
   messaging: IMessagingClient;
   controller: TelegramBotController;
   whatsapp?: WhatsAppClientAdapter;
+  assistant?: QwenAssistantAdapter;
 }
 
 /**
@@ -47,11 +48,13 @@ export function createApp(): App {
   const { assistant, messaging, repos, services } = createInfrastructure();
 
   // 2. WhatsApp (Opcional, mas habilitado aqui para o MCP)
-  const whatsapp = new WhatsAppClientAdapter({
-    onQr: async (qrPath) => {
-      console.log(`[WhatsApp] Novo QR Code gerado. Use /wa_qr no Telegram para recebê-lo. (Path: ${qrPath})`);
-    },
-  });
+  const whatsapp = config.whatsapp.enabled
+    ? new WhatsAppClientAdapter({
+        onQr: async (qrPath) => {
+          console.log(`[WhatsApp] Novo QR Code gerado. Use /wa_qr no Telegram para recebê-lo. (Path: ${qrPath})`);
+        },
+      })
+    : undefined;
 
   // 3. Inteligência e RAG (Opcional)
   const rag = createRagStack(repos.factualMemory, config);
@@ -87,22 +90,21 @@ export function createApp(): App {
 
   // 7. Handlers Multi-plataforma
   // WhatsApp: Inbox Global + Resposta Direta da IA
-  whatsapp.onMessage(async (msg) => {
-    // 1. Inbox Global (para ferramentas de MCP como read_whatsapp_inbox)
-    repos.inbox.push('whatsapp_global', {
-      text: msg.text,
-      userId: msg.userId || msg.chatId,
-      username: msg.username || msg.userId || msg.chatId,
+  if (whatsapp) {
+    whatsapp.onMessage(async (msg) => {
+      // 1. Inbox Global (para ferramentas de MCP como read_whatsapp_inbox)
+      repos.inbox.push('whatsapp_global', {
+        text: msg.text,
+        userId: msg.userId || msg.chatId,
+        username: msg.username || msg.userId || msg.chatId,
+      });
+
+      // 2. Resposta direta da IA
+      await handleUserMessage.execute(msg, whatsapp);
     });
+  }
 
-    // 2. Resposta direta da IA
-    await handleUserMessage.execute(msg, whatsapp);
-  });
-
-  // Verificação assíncrona (non-blocking)
-  assistant.isAvailable().then(ok => !ok && console.warn('Aviso: Qwen CLI não detectado.')).catch(() => {});
-
-  return { messaging, controller, whatsapp };
+  return { messaging, controller, whatsapp, assistant };
 }
 
 /** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
@@ -208,7 +210,7 @@ function createHandleUserMessage(deps: {
 function createTelegramCommandRegistry(
   userRepo: IUserRepository,
   messaging: IMessagingClient,
-  whatsapp: WhatsAppClientAdapter
+  whatsapp: WhatsAppClientAdapter | undefined
 ): TelegramCommandRegistry {
   const registry = new TelegramCommandRegistry();
   const adminIds = config.telegram.allowedChatIds;

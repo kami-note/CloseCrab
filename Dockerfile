@@ -12,11 +12,12 @@ RUN apt-get update && apt-get install -y \
 
 # Copia arquivos de dependências
 COPY package*.json ./
+COPY scripts/ ./scripts/
 
 # Instala todas as dependências (incluindo devDependencies para o build)
 RUN npm install
 
-# Copia o código fonte
+# Copia o restante do código fonte
 COPY . .
 
 # Faz o build do TypeScript
