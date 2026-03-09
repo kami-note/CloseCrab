@@ -1,4 +1,5 @@
 import type { SubagentDefinition, SubagentRegistry } from '../../domain/entities/SubagentDefinition.js';
+import { createSubagentMcpServer } from '../mcp/SubagentMcpServer.js';
 
 /** Máximo de turnos em modo síncrono (default no runner). */
 export const DEFAULT_MAX_TURNS_SYNC = 5;
@@ -9,6 +10,40 @@ export const DEFAULT_MAX_TURNS_BACKGROUND = 10;
 const BASE_SYSTEM_TOOLS = ['read_file', 'write_file', 'edit', 'list_directory', 'glob', 'grep_search', 'run_shell_command'];
 
 const DEFINITIONS: SubagentDefinition[] = [
+  {
+    id: 'orquestrador',
+    name: 'Orquestrador',
+    whenToUse: 'Quando a tarefa for complexa, exigir múltiplos passos, revisões repetitivas ou for levar mais de 15 segundos. Ele delega para outros subagentes e revisa o trabalho.',
+    systemPrompt: `Você é o Orquestrador. Sua função é receber tarefas complexas da Kana (agente principal) e garantir que sejam executadas com perfeição.
+Siga estas diretrizes:
+1. DELEGAÇÃO: Divida a tarefa em sub-tarefas e use spawn_subagent para delegar para especialistas (pesquisador, analista_codigo, assistente_geral, etc). NOTA: spawn_subagent só está disponível se você for um subagente de nível 1 (chamado diretamente pela Kana).
+2. REVISÃO: Quando um subagente terminar, REVISE o trabalho. Se não estiver bom, peça para ele refazer ou use outro subagente para corrigir.
+3. REPETIÇÃO: Não tenha medo de pedir revisões "denovo e denovo" até estar satisfeito.
+4. FINALIZAÇÃO: Somente quando o trabalho estiver perfeito, reporte o resultado final para a Kana via report_to_main.
+5. EFICIÊNCIA: Use o modo background (async: true) para tarefas longas para não bloquear o fluxo.
+Responda sempre em português.`,
+    maxSessionTurns: 20,
+    toolsDescription: 'spawn_subagent, read_file, write_file, edit, list_directory, glob, grep_search, run_shell_command, report_to_main (background)',
+    mcpServersFactory: (ctx) => {
+      if (ctx.depth < 2) {
+        const deps = ctx.getDeps();
+        return {
+          subagent: createSubagentMcpServer({
+            subagentRunner: deps.subagentRunner,
+            chatId: ctx.chatId,
+            depth: ctx.depth,
+            taskIndex: deps.taskIndex,
+            cronRunner: deps.cronRunner,
+          })
+        };
+      }
+      return {};
+    },
+    queryOptions: {
+      coreTools: [...BASE_SYSTEM_TOOLS],
+      permissionMode: 'yolo',
+    },
+  },
   {
     id: 'pesquisador',
     name: 'Pesquisador',
@@ -89,9 +124,7 @@ export function getSubagentRegistry(): SubagentRegistry {
   return REGISTRY;
 }
 
-/** Ids dos subagentes para z.enum (garante pelo menos um). */
-export function getSubagentIds(): [string, ...string[]] {
-  const ids = Array.from(REGISTRY.keys());
-  if (ids.length === 0) throw new Error('Subagent registry must have at least one definition');
-  return ids as [string, ...string[]];
+/** Ids dos subagentes para z.enum (garante pelo menos um se chamado via getSubagentIds). */
+export function getSubagentIds(): string[] {
+  return Array.from(REGISTRY.keys());
 }

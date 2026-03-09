@@ -4,6 +4,10 @@
 export interface SubagentRunOptions {
   /** Timeout em ms. 0 = sem timeout. */
   timeoutMs?: number;
+  /** Profundidade da delegação (0=main, 1=primeiro subagente, etc). */
+  depth?: number;
+  /** ID do chat associado. */
+  chatId?: string;
 }
 
 /**
@@ -29,6 +33,10 @@ export interface SubagentBackgroundOptions {
   onComplete: (report: string, error?: string) => Promise<void>;
   /** Se fornecido, cancel_task pode chamar abort() para interromper a query do subagente. */
   abortController?: AbortController;
+  /** Profundidade da delegação (0=main, 1=primeiro subagente, etc). */
+  depth?: number;
+  /** ID do chat associado. */
+  chatId?: string;
 }
 
 /**

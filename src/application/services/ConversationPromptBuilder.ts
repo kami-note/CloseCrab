@@ -45,12 +45,14 @@ const INBOX_BASE = (chatId: string) =>
 
 const CRONJOB_INSTRUCTIONS = `MCP cronjob: agende com schedule_cron ou schedule_at; veja com list_scheduled.`;
 
+const DELEGATION_RULE = `REGRAS DE DELEGAÇÃO: Se uma tarefa for levar mais de 15 segundos ou for complexa/repetitiva (ex: revisão extensa de código, pesquisa profunda), VOCÊ NÃO DEVE EXECUTAR. Use spawn_subagent(subagent_id='orquestrador', prompt, async=true). O Orquestrador vai gerenciar outros subagentes e te reportar quando terminar.`;
+
 const SUBAGENT_INSTRUCTIONS = `Use spawn_subagent para tarefas complexas. async:true para background (report_to_main).`;
 
 const CHAT_ID_SUFFIX = (chatId: string) => ` Chat ID: ${chatId}.`;
 
 function buildInboxPrompt(chatId: string, subagentBlock: string): string {
-  return [INBOX_BASE(chatId), CRONJOB_INSTRUCTIONS, subagentBlock, SUBAGENT_INSTRUCTIONS, CHAT_ID_SUFFIX(chatId)].join(
+  return [INBOX_BASE(chatId), CRONJOB_INSTRUCTIONS, subagentBlock, SUBAGENT_INSTRUCTIONS, DELEGATION_RULE, CHAT_ID_SUFFIX(chatId)].join(
     ' '
   );
 }

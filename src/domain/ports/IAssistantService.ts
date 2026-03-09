@@ -30,4 +30,6 @@ export interface QueryOptions {
   permissionMode?: 'default' | 'plan' | 'auto-edit' | 'yolo';
   /** Cancela a sessão ao chamar abort(); repassado ao SDK. */
   abortController?: AbortController;
+  /** ID do chat associado (opcional). */
+  chatId?: string;
 }

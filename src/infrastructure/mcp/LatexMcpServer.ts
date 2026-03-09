@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs/promises';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/** Timeout para compilação (3 minutos) */
+const LATEX_COMPILE_TIMEOUT = 180000;
+/** Timeout para limpeza (30 segundos) */
+const LATEX_CLEAN_TIMEOUT = 30000;
 
 export function createLatexMcpServer() {
   const compileLatexTool = tool(
@@ -28,7 +33,13 @@ export function createLatexMcpServer() {
 
         if (stats.isDirectory()) {
           workingDir = fullPath;
-          texFile = args.mainFile || 'main.tex';
+          const rawMainFile = args.mainFile || 'main.tex';
+          
+          // Sanitização básica contra path traversal
+          if (rawMainFile.includes('/') || rawMainFile.includes('\\') || rawMainFile.includes('..')) {
+            throw new Error('mainFile inválido: separadores de caminho ou segmentos de travessia não são permitidos.');
+          }
+          texFile = rawMainFile;
         } else {
           workingDir = path.dirname(fullPath);
           texFile = path.basename(fullPath);
@@ -40,10 +51,35 @@ export function createLatexMcpServer() {
 
         const outDir = args.outputDir || workingDir;
         
-        // Comando latexmk: -pdf gera PDF, -interaction=nonstopmode evita travar em erros, -output-directory define onde salvar
-        const command = `latexmk -pdf -interaction=nonstopmode -outdir="${outDir}" "${texFile}"`;
+        // Uso de execFile para segurança contra injeção de comando
+        const argsList = ['-pdf', '-interaction=nonstopmode', `-outdir=${outDir}`, texFile];
 
-        const { stdout, stderr } = await execAsync(command, { cwd: workingDir });
+        let stdout: string;
+        let stderr: string;
+
+        try {
+          const result = await execFileAsync('latexmk', argsList, { 
+            cwd: workingDir, 
+            timeout: LATEX_COMPILE_TIMEOUT 
+          });
+          stdout = result.stdout;
+          stderr = result.stderr;
+        } catch (execErr: any) {
+          if (execErr.killed) {
+            return {
+              content: [{ type: 'text', text: 'Erro: A compilação LaTeX excedeu o tempo limite (timeout) e foi interrompida.' }]
+            };
+          }
+          // Surface diagnostics
+          return {
+            content: [
+              { 
+                type: 'text', 
+                text: `Erro ao compilar LaTeX (latexmk falhou).\n\nSaída:\n${execErr.stdout || ''}\n${execErr.stderr || ''}\n\nMensagem: ${execErr.message}` 
+              }
+            ]
+          };
+        }
 
         const pdfName = texFile.replace(/\.tex$/, '.pdf');
         const pdfPath = path.join(outDir, pdfName);
@@ -66,10 +102,17 @@ export function createLatexMcpServer() {
         let cleanStatus = '';
         if (args.clean !== false) {
           try {
-            await execAsync(`latexmk -c -outdir="${outDir}" "${texFile}"`, { cwd: workingDir });
+            await execFileAsync('latexmk', ['-c', `-outdir=${outDir}`, texFile], { 
+              cwd: workingDir,
+              timeout: LATEX_CLEAN_TIMEOUT 
+            });
             cleanStatus = '\nArquivos auxiliares removidos.';
           } catch (cleanErr: any) {
-            cleanStatus = `\n(Aviso: Erro ao limpar arquivos auxiliares: ${cleanErr.message})`;
+            if (cleanErr.killed) {
+              cleanStatus = '\n(Aviso: A limpeza de arquivos auxiliares excedeu o tempo limite e foi interrompida.)';
+            } else {
+              cleanStatus = `\n(Aviso: Erro ao limpar arquivos auxiliares: ${cleanErr.message})`;
+            }
           }
         }
 

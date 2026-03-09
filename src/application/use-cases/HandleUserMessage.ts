@@ -152,7 +152,7 @@ export class HandleUserMessage {
       let fullReply = '';
       let errorFromChunk: string | null = null;
       const runQuery = async () => {
-        const result = await this.assistant.query(prompt, { mcpServers });
+        const result = await this.assistant.query(prompt, { mcpServers, chatId });
         for await (const chunk of result.chunks) {
           if (chunk.type === 'assistant') {
             fullReply += chunk.content;

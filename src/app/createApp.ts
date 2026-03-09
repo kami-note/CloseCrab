@@ -66,7 +66,15 @@ export function createApp(): App {
 
   // 4. MCP e Subagentes
   const subagentRegistry = getSubagentRegistry();
-  const subagentRunner = new SubagentRunner(assistant, subagentRegistry, config.qwen.queryTimeoutMs || 0);
+  const subagentRunner = new SubagentRunner({
+    assistant,
+    registry: subagentRegistry,
+    taskIndex: repos.taskIndex,
+    cronRunner: services.cronRunner,
+    messaging,
+    session: repos.session,
+    defaultTimeoutMs: config.qwen.queryTimeoutMs || 0
+  });
   
   const mcpServersFactory = createMcpServersFactory({
     ...repos,
