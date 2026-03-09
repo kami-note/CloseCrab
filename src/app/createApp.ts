@@ -12,6 +12,7 @@ import { RegisterCommand } from '../interfaces/telegram/commands/RegisterCommand
 import { ApproveCommand } from '../interfaces/telegram/commands/ApproveCommand.js';
 import { WhatsAppQrCommand } from '../interfaces/telegram/commands/WhatsAppQrCommand.js';
 import { QwenAssistantAdapter } from '../infrastructure/qwen/QwenAssistantAdapter.js';
+import { QwenTranslationAdapter } from '../infrastructure/qwen/QwenTranslationAdapter.js';
 import { TelegramClientAdapter } from '../infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRepository.js';
 import { FileConversationSessionRepository } from '../infrastructure/session/FileConversationSessionRepository.js';
@@ -19,6 +20,7 @@ import { SimpleContextCompressor } from '../infrastructure/session/SimpleContext
 import { FileFactualMemoryRepository } from '../infrastructure/memory/FileFactualMemoryRepository.js';
 import { FileUserRepository } from '../infrastructure/user/FileUserRepository.js';
 import { OpenAiEmbeddingAdapter } from '../infrastructure/embedding/OpenAiEmbeddingAdapter.js';
+import { OllamaEmbeddingAdapter } from '../infrastructure/embedding/OllamaEmbeddingAdapter.js';
 import { GoogleTranslateAdapter } from '../infrastructure/translation/GoogleTranslateAdapter.js';
 import { FactualMemoryRagPipeline } from '../application/services/FactualMemoryRagPipeline.js';
 import { StickerService } from '../infrastructure/stickers/StickerService.js';
@@ -29,6 +31,8 @@ import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistr
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
 import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
+import type { IEmbeddingService } from '../domain/ports/IEmbeddingService.js';
+import type { ITranslationService } from '../domain/ports/ITranslationService.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IUserRepository } from '../domain/ports/IUserRepository.js';
 import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
@@ -57,7 +61,7 @@ export function createApp(): App {
     : undefined;
 
   // 3. Inteligência e RAG (Opcional)
-  const rag = createRagStack(repos.factualMemory, config);
+  const rag = createRagStack(repos.factualMemory, assistant, config);
 
   // 4. MCP e Subagentes
   const subagentRegistry = getSubagentRegistry();
@@ -110,23 +114,49 @@ export function createApp(): App {
 /** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
 function createRagStack(
   factualMemory: IFactualMemoryRepository,
-  cfg: { rag: { embeddingEnabled: boolean; embeddingApiKey?: string; embeddingModel?: string; embeddingTopK: number; translationEnabled: boolean; googleTranslateApiKey?: string } }
+  assistant: QwenAssistantAdapter,
+  cfg: typeof config
 ): { pipeline?: FactualMemoryRagPipeline } {
-  if (!cfg.rag.embeddingEnabled || !cfg.rag.embeddingApiKey) {
+  if (!cfg.rag.embeddingEnabled) {
     return {};
   }
-  const embedding = new OpenAiEmbeddingAdapter({
-    apiKey: cfg.rag.embeddingApiKey,
-    model: cfg.rag.embeddingModel ?? 'text-embedding-3-small',
-  });
-  const translation =
-    cfg.rag.translationEnabled && cfg.rag.googleTranslateApiKey
-      ? new GoogleTranslateAdapter({ apiKey: cfg.rag.googleTranslateApiKey })
-      : undefined;
+
+  let embedding: IEmbeddingService | undefined;
+
+  if (cfg.rag.embeddingProvider === 'ollama') {
+    embedding = new OllamaEmbeddingAdapter({
+      baseUrl: cfg.rag.embeddingOllamaBaseUrl,
+      model: cfg.rag.embeddingModel ?? 'nomic-embed-text',
+    });
+  } else {
+    // Default para OpenAI
+    if (cfg.rag.embeddingApiKey) {
+      embedding = new OpenAiEmbeddingAdapter({
+        apiKey: cfg.rag.embeddingApiKey,
+        model: cfg.rag.embeddingModel ?? 'text-embedding-3-small',
+      });
+    }
+  }
+
+  if (!embedding) {
+    return {};
+  }
+
+  let translation: ITranslationService | undefined;
+
+  if (cfg.rag.translationEnabled) {
+    if (cfg.rag.translationProvider === 'qwen') {
+      translation = new QwenTranslationAdapter(assistant);
+    } else if (cfg.rag.googleTranslateApiKey) {
+      translation = new GoogleTranslateAdapter({ apiKey: cfg.rag.googleTranslateApiKey });
+    }
+  }
+
   const pipeline = new FactualMemoryRagPipeline(factualMemory, translation, embedding, {
     translationEnabled: cfg.rag.translationEnabled,
     embeddingTopK: cfg.rag.embeddingTopK,
   });
+
   return { pipeline };
 }
 
