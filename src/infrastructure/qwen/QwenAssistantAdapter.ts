@@ -9,7 +9,12 @@ type ContentBlock = { type: string; text?: string; thinking?: string; [key: stri
 function getEnvWithPath(): Record<string, string> {
   const nodeDir = path.dirname(process.execPath);
   const base = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-  return { PATH: `${nodeDir}:${base}` };
+  return {
+    PATH: `${nodeDir}:${base}`,
+    // Evita spawn(process.execPath) ENOENT em alguns ambientes (ex.: server com NVM);
+    // o SDK usa fork() em vez de spawn() quando FORK_MODE=1.
+    FORK_MODE: '1',
+  };
 }
 
 /** Converte conteúdo da IA em texto visível ao usuário. Ignora blocos "thinking" (raciocínio interno). */

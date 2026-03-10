@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   // Não usamos "await" para que um não trave o outro.
   startWhatsApp();
   startTelegram();
-
+  
   console.log('[Main] Threads de serviço disparadas com sucesso.');
 }
 

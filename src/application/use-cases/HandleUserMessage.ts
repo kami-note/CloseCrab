@@ -93,45 +93,57 @@ export class HandleUserMessage {
 
     await messaging.sendTyping(chatId);
 
-    try {
-      // Marcar leitura das mensagens anteriores da IA
-      await this.session.markLastAssistantReadAt(chatId, Date.now()).catch(e => console.warn(`[HandleUserMessage] Aviso: falha ao marcar leitura (chat ${chatId}):`, e));
+    // Processamento do Qwen em background: execute() retorna logo; resposta é enviada quando pronta
+    void this.processWithAssistant(chatId, messaging, messagingOverride).catch(async (err) => {
+      console.error(`[HandleUserMessage] Erro capturado no processamento assíncrono (chat ${chatId}):`, err);
+      const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
+      const msg = isTimeout ? UserMessages.errorTimeout : err instanceof Error ? err.message : UserMessages.errorAssistantGeneric;
+      const errorText = formatError(msg);
+      await this.appendAssistantTurn(chatId, errorText, undefined, Date.now()).catch(e => console.warn('[HandleUserMessage] Erro ao salvar turno de erro:', e));
+      await messaging.sendText(chatId, errorText).catch(e => console.error('[HandleUserMessage] Erro fatal ao tentar avisar o usuário do erro:', e));
+    });
+  }
 
-      let recentTurns: ConversationTurn[];
-      let summaryBlock: string | undefined;
-      
-      // Lógica de compressão SEMPRE carrega um limite para evitar prompts infinitos
-      const maxTurns = this.compressionConfig?.maxTurnsToLoad || this.conversationWindowSize * 2;
+  /**
+   * Roda em background: carrega contexto, chama o assistente (Qwen) e envia a resposta ao chat.
+   * Erros são reportados via catch no chamador (void this.processWithAssistant(...).catch(...)).
+   */
+  private async processWithAssistant(
+    chatId: string,
+    messaging: IMessagingClient,
+    messagingOverride?: IMessagingClient
+  ): Promise<void> {
+    // Marcar leitura das mensagens anteriores da IA
+    await this.session.markLastAssistantReadAt(chatId, Date.now()).catch(e => console.warn(`[HandleUserMessage] Aviso: falha ao marcar leitura (chat ${chatId}):`, e));
 
-      if (this.contextCompressor && this.compressionConfig) {
-        const { keepLastFull } = this.compressionConfig;
-        const turns = await this.session.getRecent(chatId, maxTurns);
-        const prepared = this.contextCompressor.prepareContext(turns, {
-          keepLastFull,
-          maxCharsPerOldTurn: 150,
-        });
-        recentTurns = prepared.recentTurns;
-        summaryBlock = prepared.summaryBlock || undefined;
-      } else {
-        // Fallback: mesmo sem compressor, limitamos o que é carregado
-        recentTurns = await this.session.getRecent(chatId, this.conversationWindowSize);
-      }
+    let recentTurns: ConversationTurn[];
+    let summaryBlock: string | undefined;
 
-      let factsForPrompt: Awaited<ReturnType<IFactualMemoryRepository['getForChat']>> = [];
-      let factualMemoryHint: string | undefined;
-      if (this.factualMemory) {
-        if (this.ragPipeline) {
-          const ragFacts = await this.ragPipeline.getFactsForPrompt(chatId, userContent);
-          if (ragFacts != null && ragFacts.length > 0) {
-            factsForPrompt = ragFacts;
-            factualMemoryHint = 'Fatos recuperados por relevância para sua pergunta.';
-          } else {
-            const all = await this.factualMemory.getForChat(chatId);
-            factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
-            if (all.length > this.factualMemoryMaxInPrompt) {
-              factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes.`;
-            }
-          }
+    // Lógica de compressão SEMPRE carrega um limite para evitar prompts infinitos
+    const maxTurns = this.compressionConfig?.maxTurnsToLoad || this.conversationWindowSize * 2;
+
+    if (this.contextCompressor && this.compressionConfig) {
+      const { keepLastFull } = this.compressionConfig;
+      const turns = await this.session.getRecent(chatId, maxTurns);
+      const prepared = this.contextCompressor.prepareContext(turns, {
+        keepLastFull,
+        maxCharsPerOldTurn: 150,
+      });
+      recentTurns = prepared.recentTurns;
+      summaryBlock = prepared.summaryBlock || undefined;
+    } else {
+      recentTurns = await this.session.getRecent(chatId, this.conversationWindowSize);
+    }
+
+    const lastUserContent = recentTurns.filter(t => t.role === 'user').pop()?.content ?? '';
+    let factsForPrompt: Awaited<ReturnType<IFactualMemoryRepository['getForChat']>> = [];
+    let factualMemoryHint: string | undefined;
+    if (this.factualMemory) {
+      if (this.ragPipeline) {
+        const ragFacts = await this.ragPipeline.getFactsForPrompt(chatId, lastUserContent);
+        if (ragFacts != null && ragFacts.length > 0) {
+          factsForPrompt = ragFacts;
+          factualMemoryHint = 'Fatos recuperados por relevância para sua pergunta.';
         } else {
           const all = await this.factualMemory.getForChat(chatId);
           factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
@@ -139,62 +151,60 @@ export class HandleUserMessage {
             factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes.`;
           }
         }
-      }
-      
-      const prompt = this.promptBuilder.build(chatId, recentTurns, {
-        factualMemory: factsForPrompt.length > 0 ? factsForPrompt : undefined,
-        factualMemoryHint,
-        summaryBlock,
-      });
-
-      const { mcpServers, sentViaMcpRef, sentStickerRef } = this.mcpServersFactory.getForChat(chatId, messagingOverride);
-
-      let fullReply = '';
-      let errorFromChunk: string | null = null;
-      const runQuery = async () => {
-        const result = await this.assistant.query(prompt, { mcpServers, chatId });
-        for await (const chunk of result.chunks) {
-          if (chunk.type === 'assistant') {
-            fullReply += chunk.content;
-            if (fullReply.length >= 3500 && !sentViaMcpRef.current) {
-              await messaging.sendText(chatId, fullReply);
-              fullReply = '';
-            }
-          } else if (chunk.type === 'error') {
-            errorFromChunk = chunk.error;
-            console.error(`[HandleUserMessage] Erro do assistente (chat ${chatId}):`, errorFromChunk);
-            await messaging.sendText(chatId, formatError(chunk.error)).catch(e => console.error('[HandleUserMessage] Falha ao enviar erro ao chat:', e));
-            return;
-          }
-        }
-        if (fullReply && !sentViaMcpRef.current) {
-          await messaging.sendText(chatId, fullReply).catch(e => console.error('[HandleUserMessage] Falha ao enviar fullReply ao chat:', e));
-        }
-      };
-
-      if (this.queryTimeoutMs > 0) {
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('QUERY_TIMEOUT')), this.queryTimeoutMs);
-        });
-        await Promise.race([runQuery(), timeoutPromise]);
       } else {
-        await runQuery();
+        const all = await this.factualMemory.getForChat(chatId);
+        factsForPrompt = all.slice(-this.factualMemoryMaxInPrompt);
+        if (all.length > this.factualMemoryMaxInPrompt) {
+          factualMemoryHint = `Há ${all.length} fatos no total; aqui estão os ${this.factualMemoryMaxInPrompt} mais recentes.`;
+        }
       }
-
-      const assistantSentAt = Date.now();
-      const assistantContent = errorFromChunk != null ? formatError(errorFromChunk) : fullReply;
-      if (!sentViaMcpRef.current && assistantContent) {
-        await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
-      }
-    } catch (err) {
-      console.error(`[HandleUserMessage] Erro capturado no catch final (chat ${chatId}):`, err);
-      const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
-      const msg = isTimeout ? UserMessages.errorTimeout : err instanceof Error ? err.message : UserMessages.errorAssistantGeneric;
-      const errorText = formatError(msg);
-      await this.appendAssistantTurn(chatId, errorText, undefined, Date.now()).catch(e => console.warn('[HandleUserMessage] Erro ao salvar turno de erro:', e));
-      await messaging.sendText(chatId, errorText).catch(e => console.error('[HandleUserMessage] Erro fatal ao tentar avisar o usuário do erro:', e));
     }
 
+    const prompt = this.promptBuilder.build(chatId, recentTurns, {
+      factualMemory: factsForPrompt.length > 0 ? factsForPrompt : undefined,
+      factualMemoryHint,
+      summaryBlock,
+    });
+
+    const { mcpServers, sentViaMcpRef, sentStickerRef } = this.mcpServersFactory.getForChat(chatId, messagingOverride);
+
+    let fullReply = '';
+    let errorFromChunk: string | null = null;
+    const runQuery = async () => {
+      const result = await this.assistant.query(prompt, { mcpServers, chatId });
+      for await (const chunk of result.chunks) {
+        if (chunk.type === 'assistant') {
+          fullReply += chunk.content;
+          if (fullReply.length >= 3500 && !sentViaMcpRef.current) {
+            await messaging.sendText(chatId, fullReply);
+            fullReply = '';
+          }
+        } else if (chunk.type === 'error') {
+          errorFromChunk = chunk.error;
+          console.error(`[HandleUserMessage] Erro do assistente (chat ${chatId}):`, errorFromChunk);
+          await messaging.sendText(chatId, formatError(chunk.error)).catch(e => console.error('[HandleUserMessage] Falha ao enviar erro ao chat:', e));
+          return;
+        }
+      }
+      if (fullReply && !sentViaMcpRef.current) {
+        await messaging.sendText(chatId, fullReply).catch(e => console.error('[HandleUserMessage] Falha ao enviar fullReply ao chat:', e));
+      }
+    };
+
+    if (this.queryTimeoutMs > 0) {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('QUERY_TIMEOUT')), this.queryTimeoutMs);
+      });
+      await Promise.race([runQuery(), timeoutPromise]);
+    } else {
+      await runQuery();
+    }
+
+    const assistantSentAt = Date.now();
+    const assistantContent = errorFromChunk != null ? formatError(errorFromChunk) : fullReply;
+    if (!sentViaMcpRef.current && assistantContent) {
+      await this.appendAssistantTurn(chatId, assistantContent, sentStickerRef, assistantSentAt);
+    }
   }
 
   private async appendUserTurn(chatId: string, content: string, sentAt: number, messageId?: string): Promise<void> {
