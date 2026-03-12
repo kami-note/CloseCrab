@@ -1,5 +1,6 @@
 import { Telegraf, Input } from 'telegraf';
 import type { IMessagingClient, IncomingMessage, MessageHandler } from '../../domain/ports/IMessagingClient.js';
+import type { IAuditLogger } from '../../domain/ports/IAuditLogger.js';
 
 /** Escapa caracteres especiais para uso seguro em HTML (parse_mode: 'HTML' do Telegram). */
 function escapeHtml(text: string): string {
@@ -15,7 +16,10 @@ function escapeHtml(text: string): string {
 export class TelegramClientAdapter implements IMessagingClient {
   private handler: MessageHandler | null = null;
 
-  constructor(private readonly bot: Telegraf) {}
+  constructor(
+    private readonly bot: Telegraf,
+    private readonly audit?: IAuditLogger
+  ) {}
 
   onMessage(fn: MessageHandler): void {
     this.handler = fn;
@@ -86,12 +90,26 @@ export class TelegramClientAdapter implements IMessagingClient {
           await this.handler(msg);
         } catch (err) {
           console.error(`[Telegram-Handler] Erro ao processar mensagem ${msg.id}:`, err);
+          this.audit?.log({
+            action: 'error.telegram_handler',
+            resource: 'telegram',
+            resourceId: msg.chatId,
+            actor: msg.chatId,
+            details: { messageId: msg.id, error: String(err).slice(0, 500) },
+          }).catch(() => {});
         }
       }
     });
 
     this.bot.catch((err, ctx) => {
       console.error(`[Telegraf] Erro não tratado para ${ctx.updateType}:`, err);
+      this.audit?.log({
+        action: 'error.telegraf_unhandled',
+        resource: 'telegram',
+        resourceId: '',
+        actor: 'system',
+        details: { updateType: ctx.updateType, error: String(err).slice(0, 500) },
+      }).catch(() => {});
     });
 
     let retryCount = 0;

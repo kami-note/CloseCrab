@@ -10,7 +10,14 @@ import type { IMessagingClient, IncomingMessage } from '../../domain/ports/IMess
 import type { IConversationPromptBuilder } from '../services/ConversationPromptBuilder.js';
 import type { FactualMemoryRagPipeline } from '../services/FactualMemoryRagPipeline.js';
 import type { IMessageValidator } from '../services/MessageValidator.js';
+import type { IAuditLogger } from '../../domain/ports/IAuditLogger.js';
 import { formatError, UserMessages } from '../userMessages.js';
+
+const MAX_AUDIT_ERROR_MESSAGE = 500;
+function sanitizeForAudit(err: unknown): string {
+  const s = err instanceof Error ? err.message : String(err);
+  return s.slice(0, MAX_AUDIT_ERROR_MESSAGE);
+}
 
 /**
  * Caso de uso: mensagem vai para o inbox da IA; a IA lê e responde no chat via MCP.
@@ -51,7 +58,9 @@ export class HandleUserMessage {
     /** Compressor de contexto (opcional). Se presente, turnos antigos são compactados; últimos keepLastFull ficam completos. */
     private readonly contextCompressor?: IContextCompressor,
     /** Config da compactação (usado só quando contextCompressor está presente). */
-    private readonly compressionConfig?: ContextCompressionConfig
+    private readonly compressionConfig?: ContextCompressionConfig,
+    /** Audit logger (opcional). Se presente, erros e eventos são registrados. */
+    private readonly audit?: IAuditLogger
   ) {}
 
   async execute(message: IncomingMessage, messagingOverride?: IMessagingClient): Promise<void> {
@@ -59,6 +68,13 @@ export class HandleUserMessage {
     console.log(`[HandleUserMessage] Iniciando processamento para chat ${message.chatId}: "${message.text?.slice(0, 50)}..." (ID: ${message.id || 'N/A'})`);
     const validation = await this.validator.validate(message);
     if (!validation.valid) {
+      this.audit?.log({
+        action: 'validation.rejected',
+        resource: 'message',
+        resourceId: message.chatId,
+        actor: message.chatId,
+        details: { reason: (validation as { errorMessage?: string }).errorMessage?.slice(0, 200) ?? 'invalid' },
+      });
       if (validation.errorMessage) {
         await messaging.sendText(message.chatId, validation.errorMessage);
       }
@@ -76,6 +92,13 @@ export class HandleUserMessage {
     );
 
     if (alreadyPresent) {
+      this.audit?.log({
+        action: 'message.ignored_duplicate',
+        resource: 'message',
+        resourceId: chatId,
+        actor: chatId,
+        details: { messageId, contentPreview: userContent.slice(0, 80) },
+      });
       console.log(`[HandleUserMessage] Mensagem ignorada (já presente no histórico): ${messageId || userContent.slice(0, 20)}`);
       // Se a última mensagem for do usuário e for esta, talvez devêssemos continuar se não houver resposta da IA
       const lastTurn = recentHistory[recentHistory.length - 1];
@@ -97,6 +120,13 @@ export class HandleUserMessage {
     void this.processWithAssistant(chatId, messaging, messagingOverride).catch(async (err) => {
       console.error(`[HandleUserMessage] Erro capturado no processamento assíncrono (chat ${chatId}):`, err);
       const isTimeout = err instanceof Error && err.message === 'QUERY_TIMEOUT';
+      this.audit?.log({
+        action: 'error.assistant',
+        resource: 'message',
+        resourceId: chatId,
+        actor: chatId,
+        details: { isTimeout, message: sanitizeForAudit(err) },
+      });
       const msg = isTimeout ? UserMessages.errorTimeout : err instanceof Error ? err.message : UserMessages.errorAssistantGeneric;
       const errorText = formatError(msg);
       await this.appendAssistantTurn(chatId, errorText, undefined, Date.now()).catch(e => console.warn('[HandleUserMessage] Erro ao salvar turno de erro:', e));
@@ -181,6 +211,13 @@ export class HandleUserMessage {
           }
         } else if (chunk.type === 'error') {
           errorFromChunk = chunk.error;
+          this.audit?.log({
+            action: 'error.assistant_chunk',
+            resource: 'message',
+            resourceId: chatId,
+            actor: chatId,
+            details: { error: String(chunk.error).slice(0, MAX_AUDIT_ERROR_MESSAGE) },
+          });
           console.error(`[HandleUserMessage] Erro do assistente (chat ${chatId}):`, errorFromChunk);
           await messaging.sendText(chatId, formatError(chunk.error)).catch(e => console.error('[HandleUserMessage] Falha ao enviar erro ao chat:', e));
           return;

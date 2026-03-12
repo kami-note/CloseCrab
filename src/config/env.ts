@@ -24,6 +24,7 @@ const envSchema = z
     QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
     TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
     USERS_DIR: z.string().default('./data/users'),
+    AUDIT_DIR: z.string().default('./data/audit'),
     WHATSAPP_ENABLED: z.string().optional(),
     // RAG (memória factual com embedding)
     EMBEDDING_ENABLED: z.string().optional(),
@@ -116,6 +117,9 @@ const envSchema = z
       },
       users: {
         dir: raw.USERS_DIR,
+      },
+      audit: {
+        dir: raw.AUDIT_DIR ?? './data/audit',
       },
       email: {
         enabled: /^(1|true|yes)$/i.test(raw.EMAIL_ENABLED ?? 'false'),

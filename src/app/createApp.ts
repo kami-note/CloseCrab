@@ -18,6 +18,12 @@ import { FileConversationSessionRepository } from '../infrastructure/session/Fil
 import { SimpleContextCompressor } from '../infrastructure/session/SimpleContextCompressor.js';
 import { FileFactualMemoryRepository } from '../infrastructure/memory/FileFactualMemoryRepository.js';
 import { FileUserRepository } from '../infrastructure/user/FileUserRepository.js';
+import { FileAuditLogger } from '../infrastructure/audit/FileAuditLogger.js';
+import { AuditingUserRepository } from '../infrastructure/audit/AuditingUserRepository.js';
+import { AuditingConversationSessionRepository } from '../infrastructure/audit/AuditingConversationSessionRepository.js';
+import { AuditingFactualMemoryRepository } from '../infrastructure/audit/AuditingFactualMemoryRepository.js';
+import { AuditingTaskIndexRepository } from '../infrastructure/audit/AuditingTaskIndexRepository.js';
+import { AuditingInboxRepository } from '../infrastructure/audit/AuditingInboxRepository.js';
 import { OpenAiEmbeddingAdapter } from '../infrastructure/embedding/OpenAiEmbeddingAdapter.js';
 import { OllamaEmbeddingAdapter } from '../infrastructure/embedding/OllamaEmbeddingAdapter.js';
 import { GoogleTranslateAdapter } from '../infrastructure/translation/GoogleTranslateAdapter.js';
@@ -36,6 +42,7 @@ import type { IEmbeddingService } from '../domain/ports/IEmbeddingService.js';
 import type { ITranslationService } from '../domain/ports/ITranslationService.js';
 import type { IMessagingClient } from '../domain/ports/IMessagingClient.js';
 import type { IUserRepository } from '../domain/ports/IUserRepository.js';
+import type { IAuditLogger } from '../domain/ports/IAuditLogger.js';
 import type { ContextCompressionConfig } from '../application/use-cases/HandleUserMessage.js';
 
 export interface App {
@@ -43,10 +50,13 @@ export interface App {
   controller: TelegramBotController;
   whatsapp?: WhatsAppClientAdapter;
   assistant: IAssistantService;
+  audit: IAuditLogger;
 }
 
 export interface CreateAppDeps {
   assistant: IAssistantService;
+  /** When provided, this audit instance is used (e.g. shared with Qwen). Otherwise one is created. */
+  audit?: IAuditLogger;
 }
 
 /**
@@ -54,10 +64,11 @@ export interface CreateAppDeps {
  * O assistente (IA) é fornecido externamente para manter o core desacoplado do Qwen.
  */
 export function createApp(deps: CreateAppDeps): App {
-  const { assistant } = deps;
+  const { assistant, audit: depsAudit } = deps;
 
-  // 1. Infraestrutura e Repositórios
-  const { messaging, repos, services } = createInfrastructure();
+  // 1. Infraestrutura e Repositórios (reuse audit from deps if provided)
+  const audit = depsAudit ?? new FileAuditLogger(config.audit.dir);
+  const { messaging, repos, services } = createInfrastructure(audit);
 
   // 2. WhatsApp (Opcional, mas habilitado aqui para o MCP)
   const whatsapp = config.whatsapp.enabled
@@ -92,6 +103,7 @@ export function createApp(deps: CreateAppDeps): App {
     envFilePath: '.env', // Caminho relativo à raiz do projeto
     enrichFactForSave: rag?.pipeline ? (f, c) => rag.pipeline!.enrichFactForSave(f, c) : undefined,
     emailService: services.email,
+    audit,
   });
 
   // 5. Comandos do Telegram
@@ -105,6 +117,7 @@ export function createApp(deps: CreateAppDeps): App {
     mcpServersFactory,
     subagentRegistry,
     ragPipeline: rag?.pipeline,
+    audit,
   });
 
   const controller = new TelegramBotController(handleUserMessage, messaging, commandRegistry);
@@ -125,7 +138,7 @@ export function createApp(deps: CreateAppDeps): App {
     });
   }
 
-  return { messaging, controller, whatsapp, assistant };
+  return { messaging, controller, whatsapp, assistant, audit };
 }
 
 /** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
@@ -178,16 +191,22 @@ function createRagStack(
 }
 
 /** Agrupa a criação de adaptadores e repositórios persistentes (assistant é injetado pelo composition root). */
-function createInfrastructure() {
+function createInfrastructure(audit: IAuditLogger) {
   const bot = new Telegraf(config.telegram.getBotToken());
-  const messaging = new TelegramClientAdapter(bot);
+  const messaging = new TelegramClientAdapter(bot, audit);
+
+  const rawInbox = new InMemoryInboxRepository();
+  const rawSession = new FileConversationSessionRepository(config.conversation.sessionsDir);
+  const rawFactualMemory = new FileFactualMemoryRepository(config.factualMemory.dir);
+  const rawTaskIndex = new FileTaskIndexRepository(config.tasks.filePath);
+  const rawUser = new FileUserRepository(config.users.dir);
 
   const repos = {
-    inbox: new InMemoryInboxRepository(),
-    session: new FileConversationSessionRepository(config.conversation.sessionsDir),
-    factualMemory: new FileFactualMemoryRepository(config.factualMemory.dir),
-    taskIndex: new FileTaskIndexRepository(config.tasks.filePath),
-    user: new FileUserRepository(config.users.dir),
+    inbox: new AuditingInboxRepository(rawInbox, audit),
+    session: new AuditingConversationSessionRepository(rawSession, audit),
+    factualMemory: new AuditingFactualMemoryRepository(rawFactualMemory, audit),
+    taskIndex: new AuditingTaskIndexRepository(rawTaskIndex, audit),
+    user: new AuditingUserRepository(rawUser, audit),
   };
 
   const stickerService = new StickerService(config.stickers.dir, config.stickers.usagePath);
@@ -220,7 +239,7 @@ function createInfrastructure() {
       })
     : undefined;
 
-  return { messaging, repos, services: { stickerService, cronRunner, email } };
+  return { messaging, repos, services: { stickerService, cronRunner, email }, audit };
 }
 
 /** Helper para configurar o use case principal. */
@@ -231,6 +250,7 @@ function createHandleUserMessage(deps: {
   mcpServersFactory: any;
   subagentRegistry: any;
   ragPipeline?: FactualMemoryRagPipeline;
+  audit: IAuditLogger;
 }) {
   const validator = new MessageValidator(deps.repos.user, config.telegram.allowedChatIds);
   const promptBuilder = new ConversationPromptBuilder(deps.subagentRegistry);
@@ -257,7 +277,8 @@ function createHandleUserMessage(deps: {
     config.factualMemory.maxInPrompt,
     deps.ragPipeline,
     contextCompressor,
-    compressionConfig
+    compressionConfig,
+    deps.audit
   );
 }
 

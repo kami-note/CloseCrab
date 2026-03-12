@@ -1,6 +1,11 @@
 import { config } from './config/env.js';
 import { createApp } from './app/createApp.js';
 import { createQwenAssistant } from './infrastructure/qwen/createQwenAssistant.js';
+import { FileAuditLogger } from './infrastructure/audit/FileAuditLogger.js';
+import type { IAuditLogger } from './domain/ports/IAuditLogger.js';
+
+/** Set after createApp() so process-level handlers can log to audit. */
+let auditRef: IAuditLogger | null = null;
 
 /**
  * Ponto de entrada: Composition Root monta a aplicação.
@@ -9,13 +14,17 @@ import { createQwenAssistant } from './infrastructure/qwen/createQwenAssistant.j
 async function main(): Promise<void> {
   console.log('[Main] Inicializando CloseCrab Multi-Plataforma...');
 
+  const audit = new FileAuditLogger(config.audit.dir);
+
   const { assistant, getHealthInfo } = createQwenAssistant({
     cwd: config.qwen.cwd,
     model: config.qwen.model,
     maxSessionTurns: config.qwen.maxSessionTurns,
+    audit,
   });
 
-  const app = createApp({ assistant });
+  const app = createApp({ assistant, audit });
+  auditRef = app.audit;
 
   // Verificação explícita do assistente e status de auth (health info do Qwen)
   console.log('[Main] Verificando assistente (Qwen CLI)...');
@@ -35,6 +44,13 @@ async function main(): Promise<void> {
   app.messaging.onMessage(async (msg) => {
     await app.controller.handle(msg).catch(err => {
       console.error('[Main] Erro ao processar mensagem do Telegram:', err);
+      auditRef?.log({
+        action: 'error.main_handler',
+        resource: 'telegram',
+        resourceId: msg.chatId,
+        actor: msg.chatId,
+        details: { error: String(err).slice(0, 500) },
+      }).catch(() => {});
     });
   });
 
@@ -78,16 +94,37 @@ async function main(): Promise<void> {
   console.log('[Main] Threads de serviço disparadas com sucesso.');
 }
 
-// Global Process Error Handlers para garantir estabilidade
+// Global Process Error Handlers: log to console and to audit when available
 process.on('uncaughtException', (err) => {
   console.error('[Process] UNCAUGHT EXCEPTION:', err);
+  auditRef?.log({
+    action: 'process.uncaught_exception',
+    resource: 'process',
+    resourceId: '',
+    actor: 'system',
+    details: { message: String(err).slice(0, 500) },
+  }).catch(() => {});
 });
 
 process.on('unhandledRejection', (reason, promise) => {
   console.error('[Process] UNHANDLED REJECTION:', reason);
+  auditRef?.log({
+    action: 'process.unhandled_rejection',
+    resource: 'process',
+    resourceId: '',
+    actor: 'system',
+    details: { reason: String(reason).slice(0, 500) },
+  }).catch(() => {});
 });
 
 main().catch((err) => {
   console.error('[Main] Erro fatal na subida:', err);
+  auditRef?.log({
+    action: 'main.startup_error',
+    resource: 'process',
+    resourceId: '',
+    actor: 'system',
+    details: { message: String(err).slice(0, 500) },
+  }).catch(() => {});
   process.exit(1);
 });

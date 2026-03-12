@@ -7,6 +7,7 @@ import type { ITaskIndexRepository } from '../domain/ports/ITaskIndexRepository.
 import type { ISubagentRunner } from '../domain/ports/ISubagentRunner.js';
 import type { IConversationSessionRepository } from '../domain/ports/IConversationSessionRepository.js';
 import type { IEmailService } from '../domain/ports/IEmailService.js';
+import type { IAuditLogger } from '../domain/ports/IAuditLogger.js';
 import { createInboxMcpServer } from '../infrastructure/mcp/InboxMcpServer.js';
 import { createCronjobMcpServer } from '../infrastructure/mcp/CronjobMcpServer.js';
 import type { CronRunnerService } from '../infrastructure/tasks/CronRunnerService.js';
@@ -40,6 +41,8 @@ export interface McpServersFactoryDeps {
   }>;
   /** Serviço de e-mail (opcional). Se presente, send_email fica disponível. */
   emailService?: IEmailService;
+  /** Audit logger (opcional). Se presente, config MCP audita env updates e restart. */
+  audit?: IAuditLogger;
 }
 
 /**
@@ -55,11 +58,13 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
     stickerService,
     taskIndex,
     cronRunner,
+    envFilePath,
     whatsappClient,
     subagentRunner,
     factualMemory,
     enrichFactForSave,
     emailService,
+    audit,
   } = deps;
 
   const getForChat = (chatId: string, messagingOverride?: IMessagingClient): McpServersResult => {
@@ -128,9 +133,9 @@ export function createMcpServersFactory(deps: McpServersFactoryDeps): IMcpServer
       latex: createLatexMcpServer(),
     };
 
-    /*if (envFilePath) {
-      mcpServers.config = createConfigMcpServer({ envFilePath });
-    }*/
+    if (envFilePath) {
+      mcpServers.config = createConfigMcpServer({ envFilePath, audit });
+    }
 
     if (whatsappClient) {
       mcpServers.whatsapp = createWhatsAppMcpServer({

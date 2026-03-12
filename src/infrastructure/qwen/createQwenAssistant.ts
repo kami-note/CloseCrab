@@ -1,10 +1,12 @@
 import type { IAssistantService } from '../../domain/ports/IAssistantService.js';
+import type { IAuditLogger } from '../../domain/ports/IAuditLogger.js';
 import { QwenAssistantAdapter } from './QwenAssistantAdapter.js';
 
 export interface QwenAssistantConfig {
   cwd?: string;
   model?: string;
   maxSessionTurns?: number;
+  audit?: IAuditLogger;
 }
 
 export interface AssistantHealthInfo {
@@ -20,11 +22,14 @@ export function createQwenAssistant(options: QwenAssistantConfig = {}): {
   assistant: IAssistantService;
   getHealthInfo: () => AssistantHealthInfo;
 } {
-  const adapter = new QwenAssistantAdapter({
-    cwd: options.cwd ?? process.cwd(),
-    model: options.model,
-    maxSessionTurns: options.maxSessionTurns,
-  });
+  const adapter = new QwenAssistantAdapter(
+    {
+      cwd: options.cwd ?? process.cwd(),
+      model: options.model,
+      maxSessionTurns: options.maxSessionTurns,
+    },
+    options.audit
+  );
 
   return {
     assistant: adapter,

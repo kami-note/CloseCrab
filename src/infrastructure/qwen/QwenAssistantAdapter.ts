@@ -2,6 +2,13 @@ import path from 'path';
 import { query } from '@qwen-code/sdk';
 import type { IAssistantService, QueryOptions } from '../../domain/ports/IAssistantService.js';
 import type { QueryResult, QueryResultChunk } from '../../domain/entities/QueryResult.js';
+import type { IAuditLogger } from '../../domain/ports/IAuditLogger.js';
+
+const MAX_AUDIT_MESSAGE = 500;
+function sanitize(err: unknown): string {
+  const s = err instanceof Error ? err.message : String(err);
+  return s.slice(0, MAX_AUDIT_MESSAGE);
+}
 
 type ContentBlock = { type: string; text?: string; thinking?: string; [key: string]: unknown };
 
@@ -34,7 +41,10 @@ function contentToText(content: string | ContentBlock[] | undefined): string {
 export class QwenAssistantAdapter implements IAssistantService {
   private lastAuthError?: string;
 
-  constructor(private readonly defaultOptions: QueryOptions = {}) {}
+  constructor(
+    private readonly defaultOptions: QueryOptions = {},
+    private readonly audit?: IAuditLogger
+  ) {}
 
   /** Retorna a última mensagem de erro de autenticação capturada. */
   getLastAuthError(): string | undefined {
@@ -51,6 +61,13 @@ export class QwenAssistantAdapter implements IAssistantService {
       return true;
     } catch (err) {
       const error = err as any;
+      this.audit?.log({
+        action: 'qwen.is_available_failed',
+        resource: 'qwen',
+        resourceId: '',
+        actor: 'system',
+        details: { message: sanitize(err), code: error?.code },
+      }).catch(() => {});
       if (error.code === 'ENOENT') {
         const currentCwd = this.defaultOptions.cwd ?? process.cwd();
         console.error(`[QwenAdapter] Erro ao disparar CLI (ENOENT). ExecPath: ${process.execPath}, CWD: ${currentCwd}`);
@@ -154,11 +171,25 @@ export class QwenAssistantAdapter implements IAssistantService {
         return query({ prompt, options: oauthOpts as any });
       } catch (oauthErr: any) {
         this.lastAuthError = oauthErr.message;
+        this.audit?.log({
+          action: 'qwen.auth_failed',
+          resource: 'qwen',
+          resourceId: '',
+          actor: 'system',
+          details: { message: sanitize(oauthErr) },
+        }).catch(() => {});
         console.error(`[QwenAdapter] Falha no login OAuth: ${oauthErr.message}`);
         throw oauthErr;
       }
     }
 
+    this.audit?.log({
+      action: 'qwen.query_failed',
+      resource: 'qwen',
+      resourceId: '',
+      actor: 'system',
+      details: { message: sanitize(err) },
+    }).catch(() => {});
     throw err;
   }
 }
