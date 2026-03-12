@@ -11,7 +11,6 @@ import { HelpCommand } from '../interfaces/telegram/commands/HelpCommand.js';
 import { RegisterCommand } from '../interfaces/telegram/commands/RegisterCommand.js';
 import { ApproveCommand } from '../interfaces/telegram/commands/ApproveCommand.js';
 import { WhatsAppQrCommand } from '../interfaces/telegram/commands/WhatsAppQrCommand.js';
-import { QwenAssistantAdapter } from '../infrastructure/qwen/QwenAssistantAdapter.js';
 import { QwenTranslationAdapter } from '../infrastructure/qwen/QwenTranslationAdapter.js';
 import { TelegramClientAdapter } from '../infrastructure/telegram/TelegramClientAdapter.js';
 import { InMemoryInboxRepository } from '../infrastructure/inbox/InMemoryInboxRepository.js';
@@ -31,6 +30,7 @@ import { getSubagentRegistry } from '../infrastructure/subagents/subagentRegistr
 import { createMcpServersFactory } from './createMcpServersForChat.js';
 import { WhatsAppClientAdapter } from '../infrastructure/whatsapp/WhatsAppClientAdapter.js';
 import { EmailServiceAdapter } from '../infrastructure/email/EmailServiceAdapter.js';
+import type { IAssistantService } from '../domain/ports/IAssistantService.js';
 import type { IFactualMemoryRepository } from '../domain/ports/IFactualMemoryRepository.js';
 import type { IEmbeddingService } from '../domain/ports/IEmbeddingService.js';
 import type { ITranslationService } from '../domain/ports/ITranslationService.js';
@@ -42,15 +42,22 @@ export interface App {
   messaging: IMessagingClient;
   controller: TelegramBotController;
   whatsapp?: WhatsAppClientAdapter;
-  assistant?: QwenAssistantAdapter;
+  assistant: IAssistantService;
+}
+
+export interface CreateAppDeps {
+  assistant: IAssistantService;
 }
 
 /**
- * Composition Root: Ponto central de montagem de dependências.
+ * Composition Root: monta a aplicação com dependências injetadas.
+ * O assistente (IA) é fornecido externamente para manter o core desacoplado do Qwen.
  */
-export function createApp(): App {
+export function createApp(deps: CreateAppDeps): App {
+  const { assistant } = deps;
+
   // 1. Infraestrutura e Repositórios
-  const { assistant, messaging, repos, services } = createInfrastructure();
+  const { messaging, repos, services } = createInfrastructure();
 
   // 2. WhatsApp (Opcional, mas habilitado aqui para o MCP)
   const whatsapp = config.whatsapp.enabled
@@ -124,7 +131,7 @@ export function createApp(): App {
 /** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
 function createRagStack(
   factualMemory: IFactualMemoryRepository,
-  assistant: QwenAssistantAdapter,
+  assistant: IAssistantService,
   cfg: typeof config
 ): { pipeline?: FactualMemoryRagPipeline } {
   if (!cfg.rag.embeddingEnabled) {
@@ -170,14 +177,8 @@ function createRagStack(
   return { pipeline };
 }
 
-/** Agrupa a criação de adaptadores e repositórios persistentes. */
+/** Agrupa a criação de adaptadores e repositórios persistentes (assistant é injetado pelo composition root). */
 function createInfrastructure() {
-  const assistant = new QwenAssistantAdapter({
-    cwd: config.qwen.cwd,
-    model: config.qwen.model,
-    maxSessionTurns: config.qwen.maxSessionTurns,
-  });
-
   const bot = new Telegraf(config.telegram.getBotToken());
   const messaging = new TelegramClientAdapter(bot);
 
@@ -219,12 +220,12 @@ function createInfrastructure() {
       })
     : undefined;
 
-  return { assistant, messaging, repos, services: { stickerService, cronRunner, email } };
+  return { messaging, repos, services: { stickerService, cronRunner, email } };
 }
 
 /** Helper para configurar o use case principal. */
 function createHandleUserMessage(deps: {
-  assistant: QwenAssistantAdapter;
+  assistant: IAssistantService;
   messaging: IMessagingClient;
   repos: ReturnType<typeof createInfrastructure>['repos'];
   mcpServersFactory: any;

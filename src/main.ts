@@ -1,28 +1,33 @@
+import { config } from './config/env.js';
 import { createApp } from './app/createApp.js';
-import { QwenAssistantAdapter } from './infrastructure/qwen/QwenAssistantAdapter.js';
+import { createQwenAssistant } from './infrastructure/qwen/createQwenAssistant.js';
 
 /**
  * Ponto de entrada: Composition Root monta a aplicação.
+ * O assistente Qwen é criado aqui e injetado; o core não depende do Qwen.
  */
 async function main(): Promise<void> {
   console.log('[Main] Inicializando CloseCrab Multi-Plataforma...');
-  
-  const app = createApp();
 
-  // Verificação explícita do Qwen CLI e Status de Auth
-  const assistant = (app as any).assistant as QwenAssistantAdapter;
-  if (assistant) {
-    console.log('[Main] Verificando Qwen CLI...');
-    const ok = await assistant.isAvailable();
-    if (ok) {
-      console.log('[Main] Qwen CLI está pronto para uso.');
-    } else {
-      console.warn('[Main] AVISO: Qwen CLI não está disponível ou requer login.');
-      const lastError = assistant.getLastAuthError();
-      if (lastError) {
-        console.warn(`[Main] Detalhes do erro de Auth:\n${lastError}`);
-        console.warn('[Main] Verifique os logs acima para links de login OAuth se estiver em ambiente interativo.');
-      }
+  const { assistant, getHealthInfo } = createQwenAssistant({
+    cwd: config.qwen.cwd,
+    model: config.qwen.model,
+    maxSessionTurns: config.qwen.maxSessionTurns,
+  });
+
+  const app = createApp({ assistant });
+
+  // Verificação explícita do assistente e status de auth (health info do Qwen)
+  console.log('[Main] Verificando assistente (Qwen CLI)...');
+  const ok = await assistant.isAvailable();
+  if (ok) {
+    console.log('[Main] Assistente está pronto para uso.');
+  } else {
+    console.warn('[Main] AVISO: Assistente não está disponível ou requer login.');
+    const health = getHealthInfo();
+    if (health.lastAuthError) {
+      console.warn(`[Main] Detalhes do erro de Auth:\n${health.lastAuthError}`);
+      console.warn('[Main] Verifique os logs acima para links de login OAuth se estiver em ambiente interativo.');
     }
   }
 
