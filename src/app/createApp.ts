@@ -243,6 +243,7 @@ function createInfrastructure(audit: IAuditLogger) {
         user: config.email.smtpUser,
         pass: config.email.smtpPass,
         from: config.email.from,
+        toDefault: config.email.toDefault,
         imapHost: config.email.imapHost,
         imapPort: config.email.imapPort,
         imapTls: config.email.imapTls,

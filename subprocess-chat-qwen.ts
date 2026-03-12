@@ -1,21 +1,22 @@
 import { query } from '@qwen-code/sdk';
 import readline from 'readline';
 import path from 'path';
+import { config } from './src/config/env.js';
 
 /**
  * Script de Chat Qwen com Gerenciamento de Subprocesso.
- * Este script isola a lógica de ambiente para garantir que o 
- * SDK do Qwen consiga disparar o subprocesso do CLI corretamente.
+ * Usa a mesma config centralizada (src/config/env.ts) que o app principal.
  */
 
-/** 
- * Prepara o PATH para que o subprocesso encontre o "node".
- * Essencial para quem usa nvm ou gerenciadores de versão.
- */
-function getEnvWithPath(): Record<string, string> {
+function getEnvForSubprocess(): Record<string, string> {
   const nodeDir = path.dirname(process.execPath);
-  const base = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-  return { ...process.env, PATH: `${nodeDir}:${base}` };
+  const pathEnv = `${nodeDir}:${config.qwen.pathEnv}`;
+  const env: Record<string, string> = { ...process.env, PATH: pathEnv };
+  const dashscope = config.qwen.getDashscopeApiKey();
+  const openai = config.qwen.getOpenaiApiKey();
+  if (dashscope) env.DASHSCOPE_API_KEY = dashscope;
+  if (openai) env.OPENAI_API_KEY = openai;
+  return env;
 }
 
 const rl = readline.createInterface({
@@ -43,9 +44,8 @@ async function ask() {
       const stream = query({
         prompt: input,
         options: {
-          cwd: process.cwd(),
-          // Passamos explicitamente o ambiente corrigido para o spawn do SDK
-          env: getEnvWithPath(),
+          cwd: config.qwen.cwd,
+          env: getEnvForSubprocess(),
           // Se o SDK não encontrar o CLI embutido, você poderia apontar aqui:
           // pathToQwenExecutable: 'qwen', 
         } as any

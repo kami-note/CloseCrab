@@ -17,6 +17,7 @@ export interface EmailConfig {
   user?: string;
   pass?: string;
   from?: string;
+  toDefault?: string;
   imapHost?: string;
   imapPort?: number;
   imapTls?: boolean;
@@ -55,9 +56,11 @@ export class EmailServiceAdapter implements IEmailService {
   }
 
   async sendEmail(options: SendEmailOptions): Promise<void> {
+    const to = options.to?.trim() || this.config.toDefault?.trim();
+    if (!to) throw new Error('sendEmail: missing "to" and no EMAIL_TO_DEFAULT configured');
     await this.transporter.sendMail({
       from: this.from,
-      to: options.to,
+      to,
       subject: options.subject,
       text: options.text,
       html: options.html,

@@ -1,12 +1,13 @@
 import type { IAssistantService } from '../../domain/ports/IAssistantService.js';
 import type { IAuditLogger } from '../../domain/ports/IAuditLogger.js';
-import { QwenAssistantAdapter } from './QwenAssistantAdapter.js';
+import { QwenAssistantAdapter, type QwenEnvConfig } from './QwenAssistantAdapter.js';
 
 export interface QwenAssistantConfig {
   cwd?: string;
   model?: string;
   maxSessionTurns?: number;
   audit?: IAuditLogger;
+  envConfig?: QwenEnvConfig;
 }
 
 export interface AssistantHealthInfo {
@@ -28,7 +29,8 @@ export function createQwenAssistant(options: QwenAssistantConfig = {}): {
       model: options.model,
       maxSessionTurns: options.maxSessionTurns,
     },
-    options.audit
+    options.audit,
+    options.envConfig
   );
 
   return {

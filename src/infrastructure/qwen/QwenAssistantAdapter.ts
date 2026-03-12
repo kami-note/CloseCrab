@@ -13,11 +13,10 @@ function sanitize(err: unknown): string {
 type ContentBlock = { type: string; text?: string; thinking?: string; [key: string]: unknown };
 
 /** PATH com dir do Node no início (fixa spawn "node" ENOENT com nvm). */
-function getEnvWithPath(): Record<string, string> {
+function getEnvWithPath(pathEnv: string): Record<string, string> {
   const nodeDir = path.dirname(process.execPath);
-  const base = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
   return {
-    PATH: `${nodeDir}:${base}`,
+    PATH: `${nodeDir}:${pathEnv}`,
     // Evita spawn(process.execPath) ENOENT em alguns ambientes (ex.: server com NVM);
     // o SDK usa fork() em vez de spawn() quando FORK_MODE=1.
     FORK_MODE: '1',
@@ -38,12 +37,19 @@ function contentToText(content: string | ContentBlock[] | undefined): string {
  * Adaptador do Qwen CLI SDK para a porta IAssistantService.
  * A partir do SDK 0.1.1 o CLI vem embutido; caso contrário, instale: npm install -g @qwen-code/qwen-code
  */
+export interface QwenEnvConfig {
+  getDashscopeApiKey: () => string | undefined;
+  getOpenaiApiKey: () => string | undefined;
+  pathEnv: string;
+}
+
 export class QwenAssistantAdapter implements IAssistantService {
   private lastAuthError?: string;
 
   constructor(
     private readonly defaultOptions: QueryOptions = {},
-    private readonly audit?: IAuditLogger
+    private readonly audit?: IAuditLogger,
+    private readonly envConfig?: QwenEnvConfig
   ) {}
 
   /** Retorna a última mensagem de erro de autenticação capturada. */
@@ -137,7 +143,11 @@ export class QwenAssistantAdapter implements IAssistantService {
           console.log(`[QwenCLI-AuthInfo] ${data.trim()}`);
         }
       },
-      env: getEnvWithPath(),
+      env: {
+        ...getEnvWithPath(this.envConfig?.pathEnv ?? process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'),
+        ...(this.envConfig?.getDashscopeApiKey() ? { DASHSCOPE_API_KEY: this.envConfig.getDashscopeApiKey()! } : {}),
+        ...(this.envConfig?.getOpenaiApiKey() ? { OPENAI_API_KEY: this.envConfig.getOpenaiApiKey()! } : {}),
+      },
     };
 
     if (merged.mcpServers) sdkOptions.mcpServers = merged.mcpServers;
@@ -149,8 +159,9 @@ export class QwenAssistantAdapter implements IAssistantService {
     
     if (merged.abortController) sdkOptions.abortController = merged.abortController;
 
-    // Se não tiver chave no env, usa OAuth por padrão
-    if (!process.env.DASHSCOPE_API_KEY && !process.env.OPENAI_API_KEY) {
+    // Se não tiver chave na config, usa OAuth por padrão
+    const hasApiKey = this.envConfig && (this.envConfig.getDashscopeApiKey() || this.envConfig.getOpenaiApiKey());
+    if (!hasApiKey) {
       sdkOptions.authType = 'qwen-oauth';
     }
 

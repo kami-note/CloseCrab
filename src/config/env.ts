@@ -22,6 +22,8 @@ const envSchema = z
     QWEN_CWD: z.string().optional(),
     QWEN_MODEL: z.string().optional(),
     QWEN_QUERY_TIMEOUT_MS: z.string().optional(),
+    DASHSCOPE_API_KEY: z.string().optional(),
+    OPENAI_API_KEY: z.string().optional(),
     TASKS_FILE_PATH: z.string().default('./data/tasks.json'),
     USERS_DIR: z.string().default('./data/users'),
     AUDIT_DIR: z.string().default('./data/audit'),
@@ -51,6 +53,8 @@ const envSchema = z
     EMAIL_OAUTH_CLIENT_ID: z.string().optional(),
     EMAIL_OAUTH_CLIENT_SECRET: z.string().optional(),
     EMAIL_OAUTH_REFRESH_TOKEN: z.string().optional(),
+    EMAIL_TO_DEFAULT: z.string().optional(),
+    LOG_LEVEL: z.string().optional(),
   })
   .transform((raw) => {
     const allowedChatIds = raw.TELEGRAM_ALLOWED_CHAT_IDS?.trim()
@@ -111,6 +115,12 @@ const envSchema = z
         model: raw.QWEN_MODEL ?? undefined,
         maxSessionTurns: 50,
         queryTimeoutMs,
+        getDashscopeApiKey: () => raw.DASHSCOPE_API_KEY?.trim() || undefined,
+        getOpenaiApiKey: () => raw.OPENAI_API_KEY?.trim() || undefined,
+        pathEnv: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      },
+      log: {
+        level: (raw.LOG_LEVEL ?? 'info').trim() || 'info',
       },
       tasks: {
         filePath: raw.TASKS_FILE_PATH,
@@ -128,6 +138,7 @@ const envSchema = z
         smtpUser: raw.EMAIL_SMTP_USER,
         smtpPass: raw.EMAIL_SMTP_PASS,
         from: raw.EMAIL_FROM,
+        toDefault: raw.EMAIL_TO_DEFAULT?.trim() || undefined,
         imapHost: raw.EMAIL_IMAP_HOST || raw.EMAIL_SMTP_HOST?.replace('smtp', 'imap'),
         imapPort: parseInt(raw.EMAIL_IMAP_PORT ?? '993', 10),
         imapTls: /^(1|true|yes)$/i.test(raw.EMAIL_IMAP_TLS ?? 'true'),

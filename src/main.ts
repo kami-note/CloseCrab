@@ -21,6 +21,11 @@ async function main(): Promise<void> {
     model: config.qwen.model,
     maxSessionTurns: config.qwen.maxSessionTurns,
     audit,
+    envConfig: {
+      getDashscopeApiKey: config.qwen.getDashscopeApiKey,
+      getOpenaiApiKey: config.qwen.getOpenaiApiKey,
+      pathEnv: config.qwen.pathEnv,
+    },
   });
 
   const app = createApp({ assistant, audit });
@@ -33,7 +38,7 @@ async function main(): Promise<void> {
     console.log('[Main] Assistente está pronto para uso.');
   } else {
     console.warn('[Main] AVISO: Assistente não está disponível ou requer login.');
-    const hasApiKey = !!(process.env.DASHSCOPE_API_KEY || process.env.OPENAI_API_KEY);
+    const hasApiKey = !!(config.qwen.getDashscopeApiKey() || config.qwen.getOpenaiApiKey());
     if (!hasApiKey) {
       console.warn('[Main] No Docker/headless é obrigatório definir DASHSCOPE_API_KEY ou OPENAI_API_KEY no .env (OAuth não funciona em container).');
     }
