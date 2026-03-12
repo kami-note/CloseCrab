@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y \
 COPY package*.json ./
 COPY scripts/ ./scripts/
 
-# Instala todas as dependências (incluindo devDependencies para o build)
-RUN npm install
+# Instala dependências de forma reproduzível (usa package-lock.json)
+RUN npm ci
 
 # Copia o restante do código fonte
 COPY . .
@@ -77,16 +77,26 @@ RUN N="$(command -v node)" && ([ "$N" = "/usr/local/bin/node" ] || ln -sf "$N" /
 # Define que o puppeteer deve usar o Chromium instalado pelo apt
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
+# Defaults para rodar na imagem (quem usar só docker run não precisa de compose)
+ENV HOME=/app
+# Ollama no host: em Docker localhost não alcança o host; default para RAG/embedding
+ENV EMBEDDING_OLLAMA_BASE_URL=http://host.docker.internal:11434
+
 # Copia apenas o necessário da etapa de build
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/scripts ./scripts
 
-# Instala apenas as dependências de produção (postinstall aplica patch no @qwen-code/sdk)
-RUN npm install --omit=dev
+# Instala apenas dependências de produção (postinstall aplica patch no @qwen-code/sdk)
+RUN npm ci --omit=dev
 
-# Cria diretórios para volumes persistentes (garante permissões)
-RUN mkdir -p data .wwebjs_auth .wwebjs_cache
+# Cria diretórios para volumes persistentes (incl. .qwen para config/credenciais do Qwen)
+# node:20-slim já pode ter UID 1000 em uso; cria appuser sem forçar UID
+RUN mkdir -p data .wwebjs_auth .wwebjs_cache .qwen \
+    && adduser --disabled-password --gecos '' appuser \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 # Comando para iniciar a aplicação
 CMD ["node", "dist/main.js"]

@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { Telegraf } from 'telegraf';
 import { config } from '../config/env.js';
 import { HandleUserMessage } from '../application/use-cases/HandleUserMessage.js';
@@ -141,6 +142,16 @@ export function createApp(deps: CreateAppDeps): App {
   return { messaging, controller, whatsapp, assistant, audit };
 }
 
+/** No Docker, localhost não alcança o host; usa host.docker.internal para Ollama no host. */
+function resolveOllamaBaseUrl(configured: string): string {
+  if (!configured?.trim()) return 'http://localhost:11434';
+  const url = configured.trim().replace(/\/$/, '');
+  if ((url.includes('localhost') || url.includes('127.0.0.1')) && existsSync('/.dockerenv')) {
+    return 'http://host.docker.internal:11434';
+  }
+  return url;
+}
+
 /** Monta o pipeline RAG (embedding + opcional tradução) quando configurado; senão retorna pipeline undefined. */
 function createRagStack(
   factualMemory: IFactualMemoryRepository,
@@ -155,7 +166,7 @@ function createRagStack(
 
   if (cfg.rag.embeddingProvider === 'ollama') {
     embedding = new OllamaEmbeddingAdapter({
-      baseUrl: cfg.rag.embeddingOllamaBaseUrl,
+      baseUrl: resolveOllamaBaseUrl(cfg.rag.embeddingOllamaBaseUrl),
       model: cfg.rag.embeddingModel ?? 'nomic-embed-text',
     });
   } else {

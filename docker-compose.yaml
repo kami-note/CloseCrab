@@ -1,16 +1,23 @@
+# Defaults (HOME, EMBEDDING_OLLAMA_BASE_URL, etc.) estão na imagem e no código.
+# Este compose só monta dados do host para desenvolvimento/persistência.
 services:
   closecrab:
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: closecrab:latest
     container_name: closecrab-bot
     restart: always
+    env_file: .env
+    user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./data:/app/data
-      # Usar volumes nomeados para auth/cache evita conflito de lock do Chromium
-      # com o host (perfil "em uso por outro processo").
+      - ${HOME}/.qwen:/app/.qwen
       - wwebjs_auth:/app/.wwebjs_auth
       - wwebjs_cache:/app/.wwebjs_cache
       - ./.env:/app/.env
-    # Importante para o Puppeteer (Chromium) rodar sem problemas
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     shm_size: '2gb'
     logging:
       driver: "json-file"

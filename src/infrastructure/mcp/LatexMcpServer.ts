@@ -1,11 +1,21 @@
 import { z } from 'zod';
 import { tool, createSdkMcpServer } from '@qwen-code/sdk';
-import { execFile } from 'child_process';
+import { execFile, execSync } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs/promises';
 
 const execFileAsync = promisify(execFile);
+
+/** True if latexmk is on PATH (e.g. host); false in minimal Docker image. */
+export function isLatexAvailable(): boolean {
+  try {
+    execSync('which latexmk', { stdio: 'pipe', encoding: 'utf8' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Timeout para compilação (3 minutos) */
 const LATEX_COMPILE_TIMEOUT = 180000;

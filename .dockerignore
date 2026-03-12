@@ -8,4 +8,4 @@ data/
 .env
 Dockerfile
 docker-compose.yaml
-package-lock.json
+# package-lock.json is included for reproducible npm ci in Dockerfile

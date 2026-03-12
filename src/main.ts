@@ -33,10 +33,14 @@ async function main(): Promise<void> {
     console.log('[Main] Assistente está pronto para uso.');
   } else {
     console.warn('[Main] AVISO: Assistente não está disponível ou requer login.');
+    const hasApiKey = !!(process.env.DASHSCOPE_API_KEY || process.env.OPENAI_API_KEY);
+    if (!hasApiKey) {
+      console.warn('[Main] No Docker/headless é obrigatório definir DASHSCOPE_API_KEY ou OPENAI_API_KEY no .env (OAuth não funciona em container).');
+    }
     const health = getHealthInfo();
     if (health.lastAuthError) {
       console.warn(`[Main] Detalhes do erro de Auth:\n${health.lastAuthError}`);
-      console.warn('[Main] Verifique os logs acima para links de login OAuth se estiver em ambiente interativo.');
+      if (!hasApiKey) console.warn('[Main] Defina uma das chaves no .env e reinicie o container.');
     }
   }
 
